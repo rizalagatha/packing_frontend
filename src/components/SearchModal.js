@@ -11,6 +11,7 @@ import {
   SafeAreaView,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Feather';
+import {useResponsive} from '../hooks/useResponsive';
 
 const SearchModal = ({
   visible,
@@ -21,6 +22,7 @@ const SearchModal = ({
   renderListItem,
   keyField,
 }) => {
+  const {isTablet} = useResponsive();
   const [searchText, setSearchText] = useState('');
   const [data, setData] = useState([]);
   const [page, setPage] = useState(1);
@@ -119,55 +121,60 @@ const SearchModal = ({
   };
 
   return (
-    <Modal animationType="slide" visible={visible} onRequestClose={onClose}>
-      <SafeAreaView style={styles.container}>
-        <View style={styles.header}>
-          <Text style={styles.headerTitle}>{title}</Text>
-          <TouchableOpacity onPress={onClose}>
-            <Icon name="x" size={24} color="#616161" />
-          </TouchableOpacity>
-        </View>
-        <View style={styles.searchContainer}>
-          <Icon
-            name="search"
-            size={20}
-            color="#757575"
-            style={styles.searchIcon}
-          />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Cari berdasarkan kode atau nama..."
-            value={searchText}
-            onChangeText={setSearchText}
-            placeholderTextColor="#BDBDBD"
-          />
-        </View>
-        <FlatList
-          data={data}
-          keyExtractor={(item, index) => {
-            // 1. Coba ambil dari keyField (jika ada)
-            const key = item[keyField];
-            // 2. Jika ada, ubah jadi string. Jika tidak ada, pakai index array.
-            return key ? String(key) : String(index);
-          }}
-          keyboardShouldPersistTaps="handled"
-          renderItem={({item}) => (
-            <TouchableOpacity
-              style={styles.item}
-              onPress={() => handleSelect(item)}>
-              {renderListItem(item)}
+    <Modal
+      animationType="fade"
+      transparent={true}
+      visible={visible}
+      onRequestClose={onClose}>
+      <View style={[styles.overlay, isTablet && styles.overlayTablet]}>
+        <SafeAreaView
+          style={[styles.container, isTablet && styles.containerTablet]}>
+          <View style={styles.header}>
+            <Text style={styles.headerTitle}>{title}</Text>
+            <TouchableOpacity onPress={onClose}>
+              <Icon name="x" size={24} color="#616161" />
             </TouchableOpacity>
-          )}
-          onEndReached={handleLoadMore}
-          onEndReachedThreshold={0.5}
-          ListFooterComponent={renderFooter}
-          ListEmptyComponent={
-            !isLoading ? (
-              <Text style={styles.emptyText}>Data tidak ditemukan.</Text>
-            ) : null
-          }
-        />
-      </SafeAreaView>
+          </View>
+          <View style={styles.searchContainer}>
+            <Icon
+              name="search"
+              size={20}
+              color="#757575"
+              style={styles.searchIcon}
+            />
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Cari berdasarkan kode atau nama..."
+              value={searchText}
+              onChangeText={setSearchText}
+              placeholderTextColor="#BDBDBD"
+            />
+          </View>
+          <FlatList
+            data={data}
+            keyExtractor={(item, index) => {
+              const key = item[keyField];
+              return key ? String(key) : String(index);
+            }}
+            keyboardShouldPersistTaps="handled"
+            renderItem={({item}) => (
+              <TouchableOpacity
+                style={styles.item}
+                onPress={() => handleSelect(item)}>
+                {renderListItem(item)}
+              </TouchableOpacity>
+            )}
+            onEndReached={handleLoadMore}
+            onEndReachedThreshold={0.5}
+            ListFooterComponent={renderFooter}
+            ListEmptyComponent={
+              !isLoading ? (
+                <Text style={styles.emptyText}>Data tidak ditemukan.</Text>
+              ) : null
+            }
+          />
+        </SafeAreaView>
+      </View>
     </Modal>
   );
 };
@@ -222,6 +229,28 @@ const styles = StyleSheet.create({
   },
   loading: {
     marginVertical: 20,
+  },
+  overlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+  },
+  overlayTablet: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+
+  containerTablet: {
+    flex: 0,
+    width: 480,
+    height: '80%',
+    borderRadius: 16,
+    overflow: 'hidden',
+    elevation: 10,
+    shadowColor: '#000',
+    shadowOffset: {width: 0, height: 4},
+    shadowOpacity: 0.2,
+    shadowRadius: 12,
   },
 });
 

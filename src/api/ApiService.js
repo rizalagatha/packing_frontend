@@ -169,6 +169,20 @@ export const validateBarcodeApi = (barcode, gudang, token, spk_nomor) => {
   });
 };
 
+export const findUnitForPackingApi = (barcode, spkNomor, token) => {
+  const params = {};
+  if (spkNomor) {
+    params.spkNomor = spkNomor;
+  }
+  return apiClient.get(
+    `/packing/lookup/unit-for-packing/${encodeURIComponent(barcode)}`,
+    {
+      params,
+      headers: {Authorization: `Bearer ${token}`},
+    },
+  );
+};
+
 // --- Surat Jalan ---
 // -> FUNGSI BARU UNTUK SCAN PACKING
 export const getItemsFromPackingApi = (packNomor, token) => {
@@ -445,6 +459,13 @@ export const searchRekeningApi = (params, token) => {
   });
 };
 
+export const searchProdukPenjualanApi = (params, token) => {
+  return apiClient.get('/penjualan/search-produk', {
+    params, // { q, cabang, offset, limit }
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
 // Fungsi Kirim Gambar (Multipart)
 export const sendStrukWaImageApi = async (formData, token) => {
   return apiClient.post('/penjualan/send-wa-image', formData, {
@@ -534,6 +555,20 @@ export const checkMismatchLokasiApi = (cabang, lokasi, token) => {
   return apiClient.get('/stok-opname/compare-lokasi', {
     // Sesuaikan base URL route Anda
     params: {cabang, lokasi},
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const downloadMasterUnitApi = (token, cabangKode) => {
+  return apiClient.get('/stok-opname/download-unit', {
+    params: {cabang: cabangKode},
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const getMissingUnitsApi = (cabang, token) => {
+  return apiClient.get('/stok-opname/missing-units', {
+    params: {cabang},
     headers: {Authorization: `Bearer ${token}`},
   });
 };
@@ -713,6 +748,15 @@ export const findProductByBarcodeApi = (barcode, token) => {
   return apiClient.get(`/packing-list-form/barcode/${barcode}`, {
     headers: {Authorization: `Bearer ${token}`},
   });
+};
+
+export const findUnitBySerialApi = (serial, token) => {
+  return apiClient.get(
+    `/packing-list-form/unit/${encodeURIComponent(serial)}`,
+    {
+      headers: {Authorization: `Bearer ${token}`},
+    },
+  );
 };
 
 // 5. Lookup Permintaan (Untuk Modal Search)
@@ -938,6 +982,62 @@ export const getMintaBahanFormForEditApi = (nomor, token) => {
 
 export const saveMintaBahanFormApi = (payload, token) => {
   return apiClient.post('/minta-bahan-form/save', payload, {
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+// --- Buku Tamu (Bazar/Pameran) ---
+export const getBukuTamuSesiListApi = (params, token) => {
+  return apiClient.get('/buku-tamu/sesi', {
+    params, // { status }
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const saveBukuTamuSesiApi = (data, token) => {
+  return apiClient.post('/buku-tamu/sesi/save', data, {
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const closeBukuTamuSesiApi = (nomor, token) => {
+  return apiClient.put(
+    `/buku-tamu/sesi/${encodeURIComponent(nomor)}/close`,
+    {},
+    {headers: {Authorization: `Bearer ${token}`}},
+  );
+};
+
+export const getBukuTamuSesiDetailApi = (nomor, token) => {
+  return apiClient.get(`/buku-tamu/sesi/${encodeURIComponent(nomor)}`, {
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const addBukuTamuApi = (nomor, data, token) => {
+  return apiClient.post(
+    `/buku-tamu/sesi/${encodeURIComponent(nomor)}/tamu`,
+    data,
+    {headers: {Authorization: `Bearer ${token}`}},
+  );
+};
+
+export const updateBukuTamuApi = (idrec, data, token) => {
+  return apiClient.put(`/buku-tamu/tamu/${encodeURIComponent(idrec)}`, data, {
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const toggleBukuTamuPotentialApi = (idrec, token) => {
+  return apiClient.put(
+    `/buku-tamu/tamu/${encodeURIComponent(idrec)}/toggle-potential`,
+    {},
+    {headers: {Authorization: `Bearer ${token}`}},
+  );
+};
+
+export const deleteBukuTamuApi = (idrec, token) => {
+  return apiClient.delete(`/buku-tamu/tamu/${encodeURIComponent(idrec)}`, {
     headers: {Authorization: `Bearer ${token}`},
   });
 };

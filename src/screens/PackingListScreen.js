@@ -33,6 +33,7 @@ import {
   searchStoresApi,
   searchPermintaanOpenApi,
   getItemsFromPackingApi,
+  findUnitBySerialApi,
 } from '../api/ApiService';
 
 // --- KOMPONEN ANIMASI GLOWING API ---
@@ -304,49 +305,49 @@ const PackingListScreen = ({navigation, route}) => {
     setIsScanningPack(true);
     try {
       const response = await getItemsFromPackingApi(packNomor, userToken);
-      const newItemsFromPack = response.data.data;
+      const newUnits = response.data.data; // sekarang array per-unit fisik
 
-      if (!newItemsFromPack || newItemsFromPack.length === 0) {
+      if (!newUnits || newUnits.length === 0) {
         throw new Error('Data packing kosong.');
       }
-
       setItems(prevItems => {
-        const itemsMap = new Map(prevItems.map(i => [i.barcode, i]));
+        // dedup: unit pakai unitSerial, legacy pakai kombinasi kode+ukuran+pack
+        const existingKeys = new Set(
+          prevItems.map(
+            i => i.unitSerial || `LEGACY_${i.kode}_${i.ukuran}_${i.spk || ''}`,
+          ),
+        );
 
-        newItemsFromPack.forEach(newItem => {
-          if (itemsMap.has(newItem.barcode)) {
-            // Item sudah ada, tambah qty saja
-            const existing = itemsMap.get(newItem.barcode);
-            existing.jumlah += newItem.qty;
-            // Opsional: update stok jika data baru lebih update
-            // existing.stok = Number(newItem.stok) || existing.stok;
-          } else {
-            // Item baru
-            itemsMap.set(newItem.barcode, {
-              id: newItem.kode + newItem.ukuran + Math.random().toString(),
-              kode: newItem.kode,
-              nama: newItem.nama,
-              ukuran: newItem.ukuran,
-
-              // [FIX] Mengambil Stok dari API (bukan 999 lagi)
-              stok: Number(newItem.stok) || 0,
-
+        const additions = newUnits
+          .filter(u => {
+            const key =
+              u.unitSerial || `LEGACY_${u.kode}_${u.ukuran}_${u.spk || ''}`;
+            return !existingKeys.has(key);
+          })
+          .map(u => {
+            const key =
+              u.unitSerial || `LEGACY_${u.kode}_${u.ukuran}_${packNomor}`;
+            return {
+              id: key, // unik walau unitSerial null
+              unitSerial: u.unitSerial,
+              kode: u.kode,
+              nama: u.nama,
+              ukuran: u.ukuran,
+              spk: u.spk,
+              barcode: u.barcode,
+              jumlah: u.jumlah || 1, // <-- FIX: ambil dari backend, bukan hardcode
               minta: 0,
-              jumlah: newItem.qty,
-              barcode: newItem.barcode,
-              keterangan: `From ${packNomor}`,
-            });
-          }
-        });
-
-        return Array.from(itemsMap.values());
+              keterangan: u.keterangan || `From ${packNomor}`,
+            };
+          });
+        return [...additions, ...prevItems];
       });
 
       setScannedPacks(prev => new Set(prev).add(packNomor));
       Toast.show({
         type: 'success',
         text1: 'Sukses',
-        text2: `Packing ${packNomor} ditambahkan.`,
+        text2: `Packing ${packNomor} ditambahkan (${newUnits.length} pcs).`,
       });
       playSound('success');
     } catch (error) {
@@ -359,61 +360,109 @@ const PackingListScreen = ({navigation, route}) => {
   };
 
   const handleScanBarang = async scannedCode => {
-    const itemIndex = items.findIndex(i => i.barcode === scannedCode);
+    // Kalau sudah ada unit dengan serial sama di list, tolak dobel
+    const alreadyScanned = items.find(i => i.unitSerial === scannedCode);
+    if (alreadyScanned) {
+      Toast.show({
+        type: 'info',
+        text1: 'Sudah Discan',
+        text2: `Unit ini sudah ada di daftar.`,
+      });
+      playSound('error');
+      return;
+    }
 
-    if (itemIndex >= 0) {
-      const newItems = [...items];
-      const item = newItems[itemIndex];
+    try {
+      // 1. Coba sebagai QR unit baru (barang sudah diserialisasi)
+      const res = await findUnitBySerialApi(scannedCode, userToken);
+      const unit = res.data;
 
-      if (header.permintaan && item.jumlah + 1 > item.minta) {
-        Toast.show({
-          type: 'info',
-          text1: 'Info',
-          text2: 'Jumlah scan melebihi permintaan.',
-        });
-      }
-
-      item.jumlah += 1;
-      newItems.splice(itemIndex, 1);
-      newItems.unshift(item);
-      setItems(newItems);
-      setLastScannedBarcode(scannedCode);
-      playSound('success');
-    } else {
       if (header.permintaan) {
-        Toast.show({
-          type: 'error',
-          text1: 'Ditolak',
-          text2: 'Barang tidak ada di daftar permintaan.',
-        });
-        playSound('error');
-      } else {
-        try {
-          const res = await findProductByBarcodeApi(scannedCode, userToken);
-          const product = res.data;
-          const newItem = {
-            id: product.kode + product.ukuran,
-            kode: product.kode,
-            nama: product.nama,
-            ukuran: product.ukuran,
-            stok: Number(product.stok) || 0,
-            minta: 0,
-            jumlah: 1,
-            barcode: product.barcode,
-            keterangan: '',
-          };
-          setItems([newItem, ...items]);
-          setLastScannedBarcode(scannedCode);
-          playSound('success');
-        } catch (error) {
+        const existingForKode = items.filter(
+          i => i.kode === unit.kode && i.ukuran === unit.ukuran,
+        ).length;
+        const mintaItem = items.find(
+          i => i.kode === unit.kode && i.ukuran === unit.ukuran,
+        );
+        if (mintaItem && existingForKode + 1 > mintaItem.minta) {
           Toast.show({
-            type: 'error',
-            text1: 'Tidak Ditemukan',
-            text2: 'Barcode tidak valid.',
+            type: 'info',
+            text1: 'Info',
+            text2: 'Jumlah scan melebihi permintaan.',
           });
-          playSound('error');
         }
       }
+
+      const newItem = {
+        id: unit.unitSerial,
+        unitSerial: unit.unitSerial,
+        kode: unit.kode,
+        nama: unit.nama,
+        ukuran: unit.ukuran,
+        spk: unit.spk,
+        barcode: unit.barcode,
+        jumlah: 1,
+        minta: 0,
+        keterangan: '',
+      };
+      setItems([newItem, ...items]);
+      setLastScannedBarcode(scannedCode);
+      playSound('success');
+      return;
+    } catch (unitError) {
+      // Selain 404 (bukan sekadar "bukan QR unit"), itu error beneran
+      if (unitError.response?.status !== 404) {
+        Toast.show({
+          type: 'error',
+          text1: 'Gagal Scan',
+          text2: unitError.response?.data?.message || 'Terjadi kesalahan.',
+        });
+        playSound('error');
+        return;
+      }
+    }
+
+    // 2. Fallback: barcode SKU-level lama (stok belum diserialisasi) —
+    //    perilaku qty-agregat seperti sebelum serialisasi, tanpa unitSerial
+    const existingLegacy = items.find(
+      i => !i.unitSerial && i.barcode === scannedCode,
+    );
+    if (existingLegacy) {
+      const updatedItem = {
+        ...existingLegacy,
+        jumlah: existingLegacy.jumlah + 1,
+      };
+      setItems([updatedItem, ...items.filter(i => i !== existingLegacy)]);
+      setLastScannedBarcode(scannedCode);
+      playSound('success');
+      return;
+    }
+
+    try {
+      const res = await findProductByBarcodeApi(scannedCode, userToken);
+      const product = res.data;
+      const newItem = {
+        id: product.kode + product.ukuran + Date.now(),
+        kode: product.kode,
+        nama: product.nama,
+        ukuran: product.ukuran,
+        stok: Number(product.stok) || 0,
+        minta: 0,
+        jumlah: 1,
+        barcode: product.barcode,
+        keterangan: '(barcode lama)',
+        unitSerial: null,
+      };
+      setItems([newItem, ...items]);
+      setLastScannedBarcode(scannedCode);
+      playSound('success');
+    } catch (error) {
+      Toast.show({
+        type: 'error',
+        text1: 'Tidak Ditemukan',
+        text2: 'QR/Barcode tidak valid.',
+      });
+      playSound('error');
     }
   };
 

@@ -16,6 +16,7 @@ import Icon from 'react-native-vector-icons/Feather';
 import {AuthContext} from '../context/AuthContext';
 import {saveLostOrderApi} from '../api/ApiService';
 import Toast from 'react-native-toast-message';
+import {useResponsive} from '../hooks/useResponsive';
 
 const ALASAN_LIST = [
   {id: 'Stok Kosong', icon: 'box', color: '#F57C00'},
@@ -32,6 +33,7 @@ const ALASAN_LIST = [
 
 const LostOrderWidget = ({visible, onClose}) => {
   const {userToken} = useContext(AuthContext);
+  const {isTablet} = useResponsive();
 
   const [form, setForm] = useState({
     customerNama: '',
@@ -117,8 +119,9 @@ const LostOrderWidget = ({visible, onClose}) => {
       onRequestClose={handleResetAndClose}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.overlay}>
-        <View style={styles.modalContent}>
+        style={[styles.overlay, isTablet && styles.overlayTablet]}>
+        <View
+          style={[styles.modalContent, isTablet && styles.modalContentTablet]}>
           {/* HEADER WIDGET */}
           <View style={styles.header}>
             <View style={styles.headerLeft}>
@@ -458,6 +461,17 @@ const styles = StyleSheet.create({
   inputWhiteCenter: {
     backgroundColor: '#FFF',
     textAlign: 'center',
+  },
+
+  overlayTablet: {
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
+  modalContentTablet: {
+    width: 480,
+    maxHeight: '85%',
+    borderRadius: 20,
   },
 });
 

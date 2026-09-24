@@ -32,6 +32,8 @@ import {
   getPackingDetailApi,
   getPackingListDetailApi,
   checkMismatchLokasiApi,
+  downloadMasterUnitApi,
+  getMissingUnitsApi,
 } from '../api/ApiService';
 import Icon from 'react-native-vector-icons/Feather';
 import Toast from 'react-native-toast-message';
@@ -86,6 +88,12 @@ const StokOpnameScreen = ({navigation}) => {
   const [viewMode, setViewMode] = useState('ALL');
 
   const [isHistoryVisible, setIsHistoryVisible] = useState(false);
+
+  const [isMissingUnitsVisible, setIsMissingUnitsVisible] = useState(false);
+  const [missingUnits, setMissingUnits] = useState([]);
+  const [missingUnitsPeriode, setMissingUnitsPeriode] = useState('');
+  const [isLoadingMissingUnits, setIsLoadingMissingUnits] = useState(false);
+
   const [uploadLogs, setUploadLogs] = useState([]);
 
   const [operatorName, setOperatorName] = useState('');
@@ -386,6 +394,19 @@ const StokOpnameScreen = ({navigation}) => {
               await DB.insertMasterLokasi(resLokasi.data.data);
             }
 
+            // TAHAP 4: DOWNLOAD & SIMPAN MASTER UNIT (QR per-pcs)
+            setSyncStage('downloading_unit');
+            const resUnit = await downloadMasterUnitApi(
+              userToken,
+              targetCabang.kode,
+            );
+            if (resUnit.data?.success) {
+              setSyncStage('saving_unit');
+              await DB.insertMasterUnit(resUnit.data.data, (current, total) => {
+                setSyncProgress(Math.round((current / total) * 100));
+              });
+            }
+
             Toast.show({
               type: 'success',
               text1: 'Selesai',
@@ -457,6 +478,77 @@ const StokOpnameScreen = ({navigation}) => {
       lokasiInputRef.current?.focus();
       return;
     }
+
+    // --- BARU: DETEKSI SCAN UNIT SERIAL (QR PER-PCS) — CEK LOKAL DULU, OFFLINE ---
+    const unitMatch = await DB.getUnitBySerial(cleanBarcode);
+    if (unitMatch) {
+      const alreadyScanned = await DB.isUnitAlreadyScanned(
+        unitMatch.unit_serial,
+      );
+      if (alreadyScanned) {
+        playSound('error');
+        Vibration.vibrate([0, 300]);
+        Toast.show({
+          type: 'error',
+          text1: 'Sudah Di-scan',
+          text2: 'Unit ini sudah pernah tercatat di sesi opname ini.',
+        });
+        setScannedBarcode('');
+        setTimeout(() => scanInputRef.current?.focus(), 100);
+        return;
+      }
+
+      await DB.insertUnitScan(unitMatch.unit_serial, lokasi, targetCabang.kode);
+
+      // Cari barcode SKU-nya dari master barang lokal, biar tetap kehitung
+      // di agregat lama tanpa duplikasi logic
+      const resolvedBarang = await DB.getBarangByKodeUkuran(
+        unitMatch.kode,
+        unitMatch.ukuran,
+      );
+
+      if (resolvedBarang) {
+        await DB.incrementOpnameQty(
+          resolvedBarang.barcode,
+          lokasi,
+          targetCabang.kode,
+          true,
+        );
+        triggerAnimation();
+        await refreshList();
+
+        Toast.show({
+          type: 'success',
+          text1: 'OK (+1, Presisi Unit)',
+          text2: `${resolvedBarang.nama}`,
+          visibilityTime: 1000,
+        });
+        setLastScanned({
+          nama: `${resolvedBarang.nama} ✓`,
+          barcode: cleanBarcode,
+          status: 'BERHASIL',
+        });
+      } else {
+        Toast.show({
+          type: 'info',
+          text1: 'Unit Tercatat',
+          text2:
+            'Unit valid, tapi master barang belum sinkron — qty tidak ikut ditambah.',
+        });
+        setLastScanned({
+          nama: `Unit ${unitMatch.kode} (${unitMatch.ukuran})`,
+          barcode: cleanBarcode,
+          status: 'BERHASIL',
+        });
+      }
+
+      playSound('success');
+      Vibration.vibrate(100);
+      setScannedBarcode('');
+      setTimeout(() => scanInputRef.current?.focus(), 100);
+      return;
+    }
+    // --- AKHIR DETEKSI UNIT SERIAL ---
 
     // --- LOGIKA BARU: DETEKSI SCAN KARUNG / PACKING ---
     if (scannedData.startsWith('PACK')) {
@@ -697,7 +789,9 @@ const StokOpnameScreen = ({navigation}) => {
 
   const handleUpload = async () => {
     const dataToUpload = await DB.getPendingOpname(targetCabang.kode);
-    if (dataToUpload.length === 0) {
+    const unitDataToUpload = await DB.getPendingOpnameUnits(targetCabang.kode); // BARU
+
+    if (dataToUpload.length === 0 && unitDataToUpload.length === 0) {
       return Toast.show({
         type: 'info',
         text1: 'Tidak ada data baru untuk diupload',
@@ -728,6 +822,7 @@ const StokOpnameScreen = ({navigation}) => {
             const res = await uploadOpnameResultApi(
               {
                 items: dataToUpload,
+                unitScans: unitDataToUpload, // BARU
                 targetCabang: targetCabang.kode,
                 deviceInfo: infoDevice,
                 operatorName: operatorName,
@@ -752,6 +847,7 @@ const StokOpnameScreen = ({navigation}) => {
 
               // B. [PENTING] Tandai sudah terupload, JANGAN di-clear
               await DB.markAsUploaded(targetCabang.kode);
+              await DB.markUnitsAsUploaded(targetCabang.kode); // BARU
 
               await refreshList();
               Toast.show({
@@ -827,6 +923,7 @@ const StokOpnameScreen = ({navigation}) => {
           onPress: async () => {
             try {
               await DB.clearOpname();
+              await DB.clearOpnameUnit(); // BARU
               await refreshList();
               setLastScanned(null);
               setScannedBarcode('');
@@ -1004,6 +1101,21 @@ const StokOpnameScreen = ({navigation}) => {
     setIsHistoryVisible(true);
   };
 
+  const showMissingUnits = async () => {
+    setIsLoadingMissingUnits(true);
+    try {
+      const res = await getMissingUnitsApi(targetCabang.kode, userToken);
+      setMissingUnits(res.data?.data || []);
+      setMissingUnitsPeriode(res.data?.periode || '');
+      setIsMissingUnitsVisible(true);
+    } catch (error) {
+      console.log('Error fetch missing units:', error);
+      Alert.alert('Gagal', 'Gagal memuat data unit hilang dari server.');
+    } finally {
+      setIsLoadingMissingUnits(false);
+    }
+  };
+
   const handleFixEmergency = () => {
     const targetRak = lokasi.trim().toUpperCase();
 
@@ -1131,6 +1243,20 @@ const StokOpnameScreen = ({navigation}) => {
               ]}>
               <Text style={styles.textLokasi}>{item.lokasi}</Text>
             </View>
+
+            {/* BARU: Badge Presisi Unit */}
+            {item.qty_unit_verified > 0 && (
+              <View
+                style={[
+                  styles.badgeLokasi,
+                  {backgroundColor: '#00897B', marginTop: 0},
+                ]}>
+                <Icon name="check-circle" size={10} color="#fff" />
+                <Text style={[styles.textLokasi, {marginLeft: 3}]}>
+                  {item.qty_unit_verified}/{item.qty_fisik} presisi
+                </Text>
+              </View>
+            )}
 
             {/* --- [BARU] Badge Packing Khusus KDC --- */}
             {targetCabang.kode === 'KDC' && item.no_pack && (
@@ -1286,14 +1412,22 @@ const StokOpnameScreen = ({navigation}) => {
                 )}
               </View>
             </TouchableOpacity>
-
             <View style={styles.headerButtons}>
               <TouchableOpacity
                 style={[styles.btnSmall, {backgroundColor: '#607D8B'}]}
                 onPress={showHistory}
-                onLongPress={handleFixEmergency} // <-- TAMBAHKAN INI
-              >
+                onLongPress={handleFixEmergency}>
                 <Icon name="clock" size={16} color="#fff" />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.btnSmall, {backgroundColor: '#F57C00'}]}
+                onPress={showMissingUnits}
+                disabled={isLoadingMissingUnits}>
+                {isLoadingMissingUnits ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Icon name="alert-triangle" size={16} color="#fff" />
+                )}
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.btnSmall, {backgroundColor: '#D32F2F'}]}
@@ -1750,6 +1884,92 @@ const StokOpnameScreen = ({navigation}) => {
       </Modal>
 
       <Modal
+        visible={isMissingUnitsVisible}
+        animationType="slide"
+        onRequestClose={() => setIsMissingUnitsVisible(false)}>
+        <SafeAreaView style={{flex: 1, backgroundColor: '#F5F7FA'}}>
+          <View style={styles.modalHeader}>
+            <View>
+              <Text style={styles.modalTitle}>
+                Unit Hilang (Belum Ter-scan)
+              </Text>
+              <Text style={{fontSize: 11, color: '#666', marginTop: 2}}>
+                Cabang {targetCabang.kode} — Periode{' '}
+                {missingUnitsPeriode || '-'}
+              </Text>
+            </View>
+            <TouchableOpacity onPress={() => setIsMissingUnitsVisible(false)}>
+              <Icon name="x" size={24} color="#333" />
+            </TouchableOpacity>
+          </View>
+
+          <View
+            style={{
+              backgroundColor: '#FFF3E0',
+              padding: 12,
+              flexDirection: 'row',
+              alignItems: 'center',
+              gap: 8,
+            }}>
+            <Icon name="info" size={16} color="#E65100" />
+            <Text style={{fontSize: 11, color: '#E65100', flex: 1}}>
+              Unit di bawah tercatat sistem ada di cabang ini (status
+              DI_TOKO/RESERVED), tapi belum ter-scan di periode opname aktif —
+              kemungkinan hilang, salah lokasi rak, atau memang belum sempat
+              di-scan.
+            </Text>
+          </View>
+
+          {isLoadingMissingUnits ? (
+            <View style={{padding: 40, alignItems: 'center'}}>
+              <ActivityIndicator size="large" color="#F57C00" />
+            </View>
+          ) : missingUnits.length === 0 ? (
+            <View style={{padding: 40, alignItems: 'center'}}>
+              <Icon name="check-circle" size={50} color="#4CAF50" />
+              <Text style={{marginTop: 10, color: '#666'}}>
+                Semua unit sudah ter-scan. Tidak ada yang hilang.
+              </Text>
+            </View>
+          ) : (
+            <FlatList
+              data={missingUnits}
+              keyExtractor={item => item.unit_serial}
+              contentContainerStyle={{padding: 15}}
+              ListHeaderComponent={
+                <Text
+                  style={{
+                    fontSize: 12,
+                    color: '#D32F2F',
+                    fontWeight: 'bold',
+                    marginBottom: 8,
+                  }}>
+                  {missingUnits.length} unit belum ter-scan
+                </Text>
+              }
+              renderItem={({item}) => (
+                <View style={styles.detailItemRow}>
+                  <View style={{flex: 1}}>
+                    <Text style={styles.detailItemName}>{item.nama}</Text>
+                    <Text style={styles.detailItemSub}>
+                      {item.unit_kode} | Ukuran: {item.unit_ukuran}
+                    </Text>
+                    <Text
+                      style={[
+                        styles.detailItemSub,
+                        {color: '#999', marginTop: 2},
+                      ]}>
+                      {item.unit_serial}
+                    </Text>
+                  </View>
+                </View>
+              )}
+            />
+          )}
+        </SafeAreaView>
+      </Modal>
+
+      <Modal
         visible={isLoading && syncStage !== ''}
         transparent={true}
         animationType="fade">
@@ -1766,6 +1986,10 @@ const StokOpnameScreen = ({navigation}) => {
               {syncStage === 'downloading_loc' &&
                 '📍 Mengunduh daftar lokasi...'}
               {syncStage === 'saving_loc' && '💾 Menyimpan data lokasi...'}
+              {syncStage === 'downloading_unit' &&
+                '🏷️ Mengunduh data unit (QR)...'}
+              {syncStage === 'saving_unit' &&
+                `🏷️ Menyimpan Unit (${syncProgress}%)`}
             </Text>
 
             {syncStage === 'saving_items' && (

@@ -18,8 +18,10 @@ import PrinterService from '../services/PrinterService';
 import ViewShot from 'react-native-view-shot';
 import {sendStrukWaImageApi} from '../api/ApiService';
 import {AuthContext} from '../context/AuthContext';
+import {useResponsive} from '../hooks/useResponsive';
 
-const appLogo = require('../assets/logo.png');
+const kaosanLogo = require('../assets/logo.png');
+const kf1Logo = require('../assets/logo_kf1.png');
 
 const formatRupiah = angka => {
   return new Intl.NumberFormat('id-ID', {
@@ -32,6 +34,8 @@ const formatRupiah = angka => {
 const StrukModal = ({visible, onClose, data, onSendWa, isBazar = false}) => {
   const viewShotRef = useRef();
   const {userToken, userInfo} = useContext(AuthContext);
+  const appLogo = userInfo?.cabang === 'KF1' ? kf1Logo : kaosanLogo;
+  const {isTablet} = useResponsive();
 
   // --- STATE ---
   const [isPrinting, setIsPrinting] = useState(false);
@@ -261,9 +265,9 @@ const StrukModal = ({visible, onClose, data, onSendWa, isBazar = false}) => {
     setIsPrinting(true);
     try {
       if (isBazar) {
-        await PrinterService.printStrukBazar(data);
+        await PrinterService.printStrukBazar(data, userInfo?.cabang);
       } else {
-        await PrinterService.printStruk(data);
+        await PrinterService.printStruk(data, userInfo?.cabang);
       }
     } catch (error) {
       Alert.alert('Gagal Cetak', 'Koneksi printer terputus.');
@@ -312,7 +316,7 @@ const StrukModal = ({visible, onClose, data, onSendWa, isBazar = false}) => {
       visible={visible}
       onRequestClose={onClose}>
       <View style={styles.overlay}>
-        <View style={styles.container}>
+        <View style={[styles.container, isTablet && styles.containerTablet]}>
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>Struk Penjualan</Text>
             <TouchableOpacity onPress={onClose} disabled={isSendingWa}>
@@ -496,7 +500,11 @@ const StrukModal = ({visible, onClose, data, onSendWa, isBazar = false}) => {
           transparent={true}
           animationType="fade">
           <View style={styles.printerOverlay}>
-            <View style={styles.printerContainer}>
+            <View
+              style={[
+                styles.printerContainer,
+                isTablet && styles.printerContainerTablet,
+              ]}>
               <Text style={styles.printerTitle}>Pilih Printer Bluetooth</Text>
               <ScrollView style={styles.printerScroll}>
                 {printers.map((p, i) => (
@@ -705,6 +713,17 @@ const styles = StyleSheet.create({
   cancelPrinterText: {
     color: 'red',
     fontWeight: 'bold',
+  },
+
+  containerTablet: {
+    width: 420,
+    alignSelf: 'center',
+    maxHeight: '85%',
+  },
+
+  printerContainerTablet: {
+    width: 380,
+    alignSelf: 'center',
   },
 });
 

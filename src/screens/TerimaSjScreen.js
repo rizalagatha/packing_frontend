@@ -200,9 +200,17 @@ const TerimaSjScreen = ({navigation}) => {
     if (!scannedBarcode) {
       return;
     }
-    const barcodeToFind = scannedBarcode;
+    const scannedCode = scannedBarcode;
 
-    const itemIndex = items.findIndex(item => item.barcode === barcodeToFind);
+    // Coba cocokkan ke unit_serial dulu (barang serialized, 1 QR = 1 pcs)
+    let itemIndex = items.findIndex(item => item.unitSerial === scannedCode);
+
+    // Fallback: barang non-serialized (bahan penolong) tetap by barcode+qty
+    if (itemIndex === -1) {
+      itemIndex = items.findIndex(
+        item => !item.unitSerial && item.barcode === scannedCode,
+      );
+    }
 
     if (itemIndex > -1) {
       const newItems = [...items];
@@ -220,7 +228,7 @@ const TerimaSjScreen = ({navigation}) => {
         Toast.show({
           type: 'info',
           text1: 'Info',
-          text2: 'Jumlah terima sudah sesuai.',
+          text2: 'Unit ini sudah discan / jumlah terima sudah sesuai.',
         });
         playSound('error');
       }
@@ -228,14 +236,13 @@ const TerimaSjScreen = ({navigation}) => {
       Toast.show({
         type: 'error',
         text1: 'Error',
-        text2: 'Barcode tidak ada di Surat Jalan ini.',
+        text2: 'Barcode/QR tidak ada di Surat Jalan ini.',
       });
       playSound('error');
     }
 
     setScannedBarcode('');
 
-    // Gunakan trik blur/focus untuk hasil paling andal
     setTimeout(() => {
       scannerInputRef.current?.blur();
       scannerInputRef.current?.focus();
@@ -575,7 +582,9 @@ const TerimaSjScreen = ({navigation}) => {
       <FlatList
         data={items}
         renderItem={renderItem}
-        keyExtractor={item => `${item.kode}-${item.ukuran}`}
+        keyExtractor={(item, index) =>
+          item.unitSerial || `${item.kode}-${item.ukuran}-${index}`
+        }
         ListEmptyComponent={
           <Text style={styles.emptyText}>Pilih SJ untuk memuat barang.</Text>
         }

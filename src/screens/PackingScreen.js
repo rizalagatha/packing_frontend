@@ -29,6 +29,7 @@ import {
   validateBarcodeApi,
   savePackingApi,
   searchSpkByBarcodeApi,
+  findUnitForPackingApi,
 } from '../api/ApiService';
 import Icon from 'react-native-vector-icons/Feather';
 import Toast from 'react-native-toast-message';
@@ -43,26 +44,29 @@ if (
 }
 
 // Komponen Render Item dipisahkan (Mencegah "Do not define components during render")
-const PackingListItem = React.memo(({item, highlightedBarcode, onDelete}) => (
-  <View
-    style={[
-      styles.itemContainer,
-      item.barcode === highlightedBarcode && styles.highlightedItem,
-    ]}>
-    <View style={styles.itemInfo}>
-      <Text style={styles.itemName}>{item.nama}</Text>
-      <Text style={styles.itemDetails}>
-        Size: {item.ukuran} | Stok: {item.stok}
-      </Text>
+const PackingListItem = React.memo(({item, highlightedBarcode, onDelete}) => {
+  const itemKey = item.unitSerial || item.barcode;
+  return (
+    <View
+      style={[
+        styles.itemContainer,
+        itemKey === highlightedBarcode && styles.highlightedItem,
+      ]}>
+      <View style={styles.itemInfo}>
+        <Text style={styles.itemName}>{item.nama}</Text>
+        <Text style={styles.itemDetails}>
+          Size: {item.ukuran} | Stok: {item.stok}
+        </Text>
+      </View>
+      <Text style={styles.itemQty}>x {item.qty}</Text>
+      <TouchableOpacity
+        onPress={() => onDelete(item)}
+        style={styles.deleteButton}>
+        <Icon name="trash-2" size={20} color="#D32F2F" />
+      </TouchableOpacity>
     </View>
-    <Text style={styles.itemQty}>x {item.qty}</Text>
-    <TouchableOpacity
-      onPress={() => onDelete(item)}
-      style={styles.deleteButton}>
-      <Icon name="trash-2" size={20} color="#D32F2F" />
-    </TouchableOpacity>
-  </View>
-));
+  );
+});
 
 const PackingScreen = ({navigation}) => {
   const {userToken, userInfo} = useContext(AuthContext);
@@ -146,15 +150,76 @@ const PackingScreen = ({navigation}) => {
 
   // --- LOGIKA INTI ---
   const validateAndAddItem = useCallback(
-    async (barcode, spk) => {
+    async (rawBarcode, spk) => {
       if (!spk) {
         barcodeInputRef.current?.focus();
         return;
       }
 
       try {
+        // BARU: coba dulu sebagai unit_serial (QR baru per-pcs) — pakai
+        // string MENTAH, jangan yang sudah di-strip leading zero
+        let unitResult = null;
+        try {
+          const unitResponse = await findUnitForPackingApi(
+            rawBarcode,
+            spk.spkd_nomor,
+            userToken,
+          );
+          unitResult = unitResponse.data.data;
+        } catch (unitError) {
+          if (unitError.response && unitError.response.status !== 404) {
+            const message =
+              unitError.response?.data?.message || 'Gagal memproses QR.';
+            Toast.show({type: 'error', text1: 'Error Unit', text2: message});
+            playSound('error');
+            requestAnimationFrame(() => barcodeInputRef.current?.focus());
+            return;
+          }
+          // 404 → bukan unit_serial baru, lanjut ke barcode lama
+        }
+
+        if (unitResult) {
+          let isDuplicate = false;
+          setItems(prevItems => {
+            if (prevItems.some(i => i.unitSerial === unitResult.unitSerial)) {
+              isDuplicate = true;
+              return prevItems;
+            }
+            LayoutAnimation.configureNext(
+              LayoutAnimation.Presets.easeInEaseOut,
+            );
+            const newItem = {
+              barcode: unitResult.barcode,
+              kode: unitResult.kode,
+              nama: unitResult.nama,
+              ukuran: unitResult.ukuran,
+              stok: unitResult.stok,
+              qty: 1,
+              unitSerial: unitResult.unitSerial,
+            };
+            return [newItem, ...prevItems];
+          });
+
+          if (isDuplicate) {
+            Toast.show({
+              type: 'error',
+              text1: 'Sudah Di-scan',
+              text2: 'Unit ini sudah ada di daftar packing.',
+            });
+            playSound('error');
+          } else {
+            setHighlightedBarcode(unitResult.unitSerial);
+            playSound('success');
+          }
+          requestAnimationFrame(() => barcodeInputRef.current?.focus());
+          return;
+        }
+
+        // Fallback: barcode SKU-level lama — baru di sini strip leading zero
+        const cleanedBarcode = rawBarcode.trim().replace(/^0+/, '');
         const response = await validateBarcodeApi(
-          barcode,
+          cleanedBarcode,
           userInfo.cabang,
           userToken,
           spk.spkd_nomor,
@@ -163,7 +228,7 @@ const PackingScreen = ({navigation}) => {
 
         setItems(prevItems => {
           const existingItemIndex = prevItems.findIndex(
-            item => item.barcode === barcode,
+            item => item.barcode === cleanedBarcode && !item.unitSerial,
           );
 
           if (existingItemIndex > -1) {
@@ -189,7 +254,7 @@ const PackingScreen = ({navigation}) => {
           }
         });
 
-        setHighlightedBarcode(barcode);
+        setHighlightedBarcode(cleanedBarcode);
         playSound('success');
       } catch (error) {
         const message = error.response?.data?.message || 'Barcode tidak valid.';
@@ -203,6 +268,125 @@ const PackingScreen = ({navigation}) => {
     },
     [userInfo.cabang, userToken, playSound],
   );
+
+  const handleBarcodeScan = useCallback(async () => {
+    const rawBarcode = scannedBarcode;
+    if (!rawBarcode || isScanning) {
+      return;
+    }
+    setScannedBarcode('');
+    const trimmedBarcode = rawBarcode.trim();
+    setIsScanning(true);
+
+    try {
+      if (!selectedSpk) {
+        // BARU: coba dulu sebagai unit_serial (QR baru per-pcs), pakai
+        // string mentah (belum di-strip leading zero)
+        let unitResult = null;
+        try {
+          const unitResponse = await findUnitForPackingApi(
+            trimmedBarcode,
+            null,
+            userToken,
+          );
+          unitResult = unitResponse.data.data;
+        } catch (unitError) {
+          if (unitError.response && unitError.response.status !== 404) {
+            const message =
+              unitError.response?.data?.message || 'Gagal memproses QR.';
+            Toast.show({type: 'error', text1: 'Error Unit', text2: message});
+            playSound('error');
+            return;
+          }
+          // 404 → bukan unit_serial baru, lanjut ke jalur lama di bawah
+        }
+
+        if (unitResult) {
+          // Sudah tau SPK-nya dari unit_spk_nomor — ambil detail
+          // SPK-nya lewat search-by-barcode yang SUDAH ADA, pakai
+          // barcode SKU si unit (bukan string QR mentah)
+          try {
+            const spkResponse = await searchSpkByBarcodeApi(
+              unitResult.barcode,
+              userToken,
+            );
+            const spkCandidates = spkResponse.data.data.items;
+            const matchedSpk = spkCandidates.find(
+              s => s.spkd_nomor === unitResult.spkNomor,
+            );
+
+            if (matchedSpk) {
+              // Ketemu persis — langsung lanjut, skip modal pilih SPK
+              handleSelectSpk(matchedSpk, trimmedBarcode);
+            } else if (spkCandidates.length > 0) {
+              // Ada kandidat tapi tidak match unit_spk_nomor persis —
+              // tetap tampilkan modal seperti biasa, biar operator pilih
+              setSpkOptions(spkCandidates);
+              setInitialBarcode(trimmedBarcode);
+              setSpkModalVisible(true);
+            } else {
+              Toast.show({
+                type: 'error',
+                text1: 'SPK Tidak Ditemukan',
+                text2: `Tidak ada SPK aktif untuk unit ini (${unitResult.spkNomor}).`,
+              });
+              playSound('error');
+            }
+          } catch (spkError) {
+            Toast.show({
+              type: 'error',
+              text1: 'Error',
+              text2: 'Gagal memuat detail SPK untuk unit ini.',
+            });
+            playSound('error');
+          }
+          return;
+        }
+
+        // Fallback: jalur lama, barcode SKU-level (ambigu antar SPK)
+        const cleanedBarcode = trimmedBarcode.replace(/^0+/, '');
+        const response = await searchSpkByBarcodeApi(cleanedBarcode, userToken);
+        const spkData = response.data.data.items;
+
+        if (spkData.length === 0) {
+          Toast.show({
+            type: 'error',
+            text1: 'Tidak Ditemukan',
+            text2: 'Barcode tidak terkait SPK.',
+          });
+          playSound('error');
+          return;
+        }
+
+        if (spkData.length === 1) {
+          handleSelectSpk(spkData[0], cleanedBarcode);
+        } else {
+          setSpkOptions(spkData);
+          setInitialBarcode(cleanedBarcode);
+          setSpkModalVisible(true);
+        }
+      } else {
+        await validateAndAddItem(trimmedBarcode, selectedSpk);
+      }
+    } catch (error) {
+      const message = error.response?.data?.message || 'Error koneksi.';
+      Toast.show({type: 'error', text1: 'Error', text2: message});
+      playSound('error');
+    } finally {
+      setIsScanning(false);
+      requestAnimationFrame(() => {
+        barcodeInputRef.current?.focus();
+      });
+    }
+  }, [
+    scannedBarcode,
+    isScanning,
+    selectedSpk,
+    userToken,
+    handleSelectSpk,
+    validateAndAddItem,
+    playSound,
+  ]);
 
   // Fungsi helper untuk memproses pilihan setelah divalidasi (Di-hoist agar bisa jadi dependency)
   const proceedSelectSpk = useCallback(
@@ -273,60 +457,6 @@ const PackingScreen = ({navigation}) => {
     [selectedSpk, proceedSelectSpk], // proceedSelectSpk sekarang masuk ke dependency array dengan aman
   );
 
-  const handleBarcodeScan = useCallback(async () => {
-    const rawBarcode = scannedBarcode;
-    if (!rawBarcode || isScanning) {
-      return;
-    }
-    setScannedBarcode('');
-    const barcode = rawBarcode.trim().replace(/^0+/, '');
-    setIsScanning(true);
-
-    try {
-      if (!selectedSpk) {
-        const response = await searchSpkByBarcodeApi(barcode, userToken);
-        const spkData = response.data.data.items;
-
-        if (spkData.length === 0) {
-          Toast.show({
-            type: 'error',
-            text1: 'Tidak Ditemukan',
-            text2: 'Barcode tidak terkait SPK.',
-          });
-          playSound('error');
-          return;
-        }
-
-        if (spkData.length === 1) {
-          handleSelectSpk(spkData[0], barcode);
-        } else {
-          setSpkOptions(spkData);
-          setInitialBarcode(barcode);
-          setSpkModalVisible(true);
-        }
-      } else {
-        await validateAndAddItem(barcode, selectedSpk);
-      }
-    } catch (error) {
-      const message = error.response?.data?.message || 'Error koneksi.';
-      Toast.show({type: 'error', text1: 'Error', text2: message});
-      playSound('error');
-    } finally {
-      setIsScanning(false);
-      requestAnimationFrame(() => {
-        barcodeInputRef.current?.focus();
-      });
-    }
-  }, [
-    scannedBarcode,
-    isScanning,
-    selectedSpk,
-    userToken,
-    handleSelectSpk,
-    validateAndAddItem,
-    playSound,
-  ]);
-
   const handleDeleteItem = useCallback(itemToDelete => {
     Alert.alert(
       'Hapus Item',
@@ -340,7 +470,11 @@ const PackingScreen = ({navigation}) => {
               LayoutAnimation.Presets.easeInEaseOut,
             );
             setItems(prevItems =>
-              prevItems.filter(item => item.barcode !== itemToDelete.barcode),
+              prevItems.filter(item =>
+                itemToDelete.unitSerial
+                  ? item.unitSerial !== itemToDelete.unitSerial
+                  : item.barcode !== itemToDelete.barcode,
+              ),
             );
           },
           style: 'destructive',
@@ -375,6 +509,7 @@ const PackingScreen = ({navigation}) => {
                   qty: item.qty,
                   brg_kaosan: item.nama,
                   size: item.ukuran,
+                  unitSerial: item.unitSerial || null,
                 })),
               };
               const response = await savePackingApi(dataToSave, userToken);
@@ -493,7 +628,7 @@ const PackingScreen = ({navigation}) => {
               onDelete={handleDeleteItem}
             />
           )}
-          keyExtractor={item => item.barcode}
+          keyExtractor={item => item.unitSerial || item.barcode}
           initialNumToRender={10}
           maxToRenderPerBatch={5}
           windowSize={5}

@@ -21,8 +21,19 @@ import {AuthContext} from '../context/AuthContext';
 import {getRealTimeStockApi, getGudangOptionsApi} from '../api/ApiService';
 import Toast from 'react-native-toast-message';
 import SearchModal from '../components/SearchModal';
+import {useResponsive} from '../hooks/useResponsive';
 
-const STATIC_KEYS = ['kode', 'nama', 'total_stok', 'Buffer', 'totalQty'];
+const STATIC_KEYS = [
+  'kode',
+  'nama',
+  'total_stok',
+  'Buffer',
+  'totalQty',
+  'pesananBooked',
+  'pesananReady',
+  'pesananBookedDetail',
+  'pesananReadyDetail',
+];
 const SIZE_ORDER = [
   'XXXS',
   'XXS',
@@ -43,7 +54,7 @@ const SIZE_ORDER = [
   'A4',
 ];
 
-const StockCard = React.memo(({item, gudangAktif}) => {
+const StockCard = React.memo(({item, gudangAktif, isTablet}) => {
   // 2. Sekarang useMemo cuma butuh [item] saja
   const sortedSizes = useMemo(() => {
     return Object.keys(item)
@@ -80,9 +91,17 @@ const StockCard = React.memo(({item, gudangAktif}) => {
   };
 
   const isLowStock = item.Buffer > 0 && item.total_stok < item.Buffer;
+  const hasPesananInfo =
+    Object.keys(item.pesananBookedDetail || {}).length > 0 ||
+    Object.keys(item.pesananReadyDetail || {}).length > 0;
 
   return (
-    <View style={[styles.card, isLowStock && styles.cardWarning]}>
+    <View
+      style={[
+        styles.card,
+        isTablet && styles.cardTablet,
+        isLowStock && styles.cardWarning,
+      ]}>
       <View style={styles.cardHeader}>
         <View style={{flex: 1}}>
           <Text style={styles.productName}>{item.nama}</Text>
@@ -113,6 +132,31 @@ const StockCard = React.memo(({item, gudangAktif}) => {
         ))}
       </View>
 
+      {hasPesananInfo && (
+        <View style={styles.pesananSection}>
+          {Object.entries(item.pesananBookedDetail || {}).map(([sz, qty]) => (
+            <View
+              key={`booked-${sz}`}
+              style={[styles.pesananBadge, styles.pesananBookedBadge]}>
+              <Icon name="clock" size={11} color="#F57C00" />
+              <Text style={styles.pesananBookedText}>
+                Booked {sz}: {qty}
+              </Text>
+            </View>
+          ))}
+          {Object.entries(item.pesananReadyDetail || {}).map(([sz, qty]) => (
+            <View
+              key={`ready-${sz}`}
+              style={[styles.pesananBadge, styles.pesananReadyBadge]}>
+              <Icon name="check-circle" size={11} color="#2E7D32" />
+              <Text style={styles.pesananReadyText}>
+                Ready {sz}: {qty}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
+
       <View style={styles.cardFooter}>
         <Text style={styles.labelMuted}>
           Gudang:{' '}
@@ -131,6 +175,7 @@ const StockCard = React.memo(({item, gudangAktif}) => {
 
 const RealTimeStockScreen = () => {
   const {userToken, userInfo} = useContext(AuthContext);
+  const {isTablet} = useResponsive();
   const [stokList, setStokList] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isCabangModalVisible, setIsCabangModalVisible] = useState(false);
@@ -181,8 +226,16 @@ const RealTimeStockScreen = () => {
   };
 
   const renderItem = useCallback(
-    ({item}) => <StockCard item={item} gudangAktif={filters.gudang} />,
-    [filters.gudang], // Sekarang ini sudah benar karena fungsinya hanya butuh gudang
+    ({item}) => (
+      <View style={isTablet && styles.cardWrapperTablet}>
+        <StockCard
+          item={item}
+          gudangAktif={filters.gudang}
+          isTablet={isTablet}
+        />
+      </View>
+    ),
+    [filters.gudang, isTablet],
   );
 
   return (
@@ -273,9 +326,12 @@ const RealTimeStockScreen = () => {
         />
       ) : (
         <FlatList
+          key={isTablet ? 'grid-2' : 'list-1'}
           data={stokList}
           renderItem={renderItem}
           keyExtractor={item => item.kode}
+          numColumns={isTablet ? 2 : 1}
+          columnWrapperStyle={isTablet ? styles.columnWrapper : undefined}
           contentContainerStyle={{padding: 12, paddingBottom: 100}}
           removeClippedSubviews={true}
           initialNumToRender={5}
@@ -439,6 +495,54 @@ const styles = StyleSheet.create({
   sizeValue: {
     fontSize: 13,
     fontWeight: '900', // Buat angka lebih tebal agar mudah dibaca
+  },
+
+  // --- Tablet: 2 kolom, tanpa maxWidth/alignSelf pembatas kanan-kiri ---
+  columnWrapper: {
+    justifyContent: 'space-between',
+  },
+  cardWrapperTablet: {
+    width: '49%',
+  },
+  cardTablet: {
+    // card tetap mengikuti tinggi/isi seperti biasa, cuma lebarnya dibatasi
+    // oleh cardWrapperTablet di atas (bukan oleh style ini)
+    marginBottom: 12,
+  },
+
+  // --- Badge Pesanan Booked / Ready ---
+  pesananSection: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 10,
+  },
+  pesananBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+  },
+  pesananBookedBadge: {
+    backgroundColor: '#FFF3E0',
+    borderColor: '#FFB74D',
+  },
+  pesananReadyBadge: {
+    backgroundColor: '#E8F5E9',
+    borderColor: '#81C784',
+  },
+  pesananBookedText: {
+    fontSize: 10,
+    color: '#E65100',
+    fontWeight: 'bold',
+  },
+  pesananReadyText: {
+    fontSize: 10,
+    color: '#2E7D32',
+    fontWeight: 'bold',
   },
 });
 

@@ -431,7 +431,8 @@ const LoginScreen = () => {
           if (
             msg.includes('permanently invalidated') ||
             msg.includes('belum terdaftar') ||
-            msg.includes('perlu didaftarkan ulang')
+            msg.includes('perlu didaftarkan ulang') ||
+            msg.includes('Tanda tangan digital tidak valid')
           ) {
             if (biometricAvailable) {
               await rnBiometrics.deleteKeys();

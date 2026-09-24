@@ -16,7 +16,7 @@ import {
   SafeAreaView,
   Modal,
   RefreshControl,
-  Alert, // <--- TAMBAHAN PENTING
+  Alert,
 } from 'react-native';
 import {AuthContext} from '../context/AuthContext';
 import {
@@ -29,11 +29,10 @@ import Icon from 'react-native-vector-icons/Feather';
 import DatePicker from 'react-native-date-picker';
 import Toast from 'react-native-toast-message';
 import StrukModal from '../components/StrukModal';
+import {useResponsive} from '../hooks/useResponsive';
 
-// Constants
 const ITEMS_PER_PAGE = 20;
 
-// Helper Format Rupiah
 const formatRupiah = angka => {
   return new Intl.NumberFormat('id-ID', {
     style: 'currency',
@@ -44,18 +43,16 @@ const formatRupiah = angka => {
 
 const PenjualanListScreen = ({navigation}) => {
   const {userToken, userInfo} = useContext(AuthContext);
+  const {isTablet} = useResponsive();
 
-  // Data State
   const [invoices, setInvoices] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Pagination State
   const [page, setPage] = useState(1);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
 
-  // Filter State
   const [startDate, setStartDate] = useState(new Date());
   const [endDate, setEndDate] = useState(new Date());
   const [searchTerm, setSearchTerm] = useState('');
@@ -63,7 +60,6 @@ const PenjualanListScreen = ({navigation}) => {
   const [openEndPicker, setOpenEndPicker] = useState(false);
   const [isBazaarMode, setIsBazaarMode] = useState(false);
 
-  // Detail & Struk State
   const [selectedInvoice, setSelectedInvoice] = useState(null);
   const [detailItems, setDetailItems] = useState([]);
   const [modalVisible, setModalVisible] = useState(false);
@@ -71,12 +67,10 @@ const PenjualanListScreen = ({navigation}) => {
   const [strukData, setStrukData] = useState(null);
   const [isStrukVisible, setStrukVisible] = useState(false);
 
-  // Total Omzet
   const totalOmzet = useMemo(() => {
     return invoices.reduce((sum, item) => sum + (item.Nominal || 0), 0);
   }, [invoices]);
 
-  // --- FUNGSI FETCH DATA ---
   const fetchInvoices = useCallback(
     async (targetPage = 1, isRefresh = false) => {
       if (!isRefresh && (isLoadingMore || !hasMore)) {
@@ -101,14 +95,12 @@ const PenjualanListScreen = ({navigation}) => {
           search: searchTerm,
           page: targetPage,
           limit: ITEMS_PER_PAGE,
-
           isBazaar: isBazaarMode ? 'Y' : 'N',
         };
 
         const response = await getInvoicesApi(params, userToken);
         let newData = response.data.data || [];
 
-        // Client side filter fallback
         if (searchTerm) {
           const term = searchTerm.toLowerCase();
           newData = newData.filter(
@@ -128,12 +120,7 @@ const PenjualanListScreen = ({navigation}) => {
           });
         }
 
-        if (newData.length < ITEMS_PER_PAGE) {
-          setHasMore(false);
-        } else {
-          setHasMore(true);
-        }
-
+        setHasMore(newData.length >= ITEMS_PER_PAGE);
         setPage(targetPage);
       } catch (error) {
         Toast.show({
@@ -179,7 +166,6 @@ const PenjualanListScreen = ({navigation}) => {
     }
   };
 
-  // --- Handle Detail ---
   const handleOpenDetail = async invoice => {
     setSelectedInvoice(invoice);
     setModalVisible(true);
@@ -199,7 +185,6 @@ const PenjualanListScreen = ({navigation}) => {
     }
   };
 
-  // --- Handle Struk ---
   const handleShowStruk = async (invoiceOverride = null) => {
     const targetInvoice = invoiceOverride || selectedInvoice;
     if (!targetInvoice) {
@@ -208,9 +193,6 @@ const PenjualanListScreen = ({navigation}) => {
     if (invoiceOverride) {
       setSelectedInvoice(invoiceOverride);
     }
-
-    // Jika modal detail sedang terbuka, tutup dulu (opsional, tergantung UX)
-    // setModalVisible(false);
 
     if (!modalVisible) {
       Toast.show({type: 'info', text1: 'Memuat data struk...'});
@@ -229,10 +211,7 @@ const PenjualanListScreen = ({navigation}) => {
     }
   };
 
-  // --- LOGIC KIRIM WA (INTEGRASI BARU) ---
-  // Parameter manualHp dikirim dari StrukModal
   const handleSendWa = async manualHp => {
-    // 1. Ambil Nomor Invoice
     const invNomor = strukData?.header?.inv_nomor || selectedInvoice?.Nomor;
 
     if (!invNomor) {
@@ -240,11 +219,6 @@ const PenjualanListScreen = ({navigation}) => {
       return;
     }
 
-    console.log('--- [LIST SCREEN] START KIRIM WA ---');
-    console.log('1. Input dari Modal:', manualHp);
-
-    // 2. Tentukan Nomor HP (Prioritas: Input Manual > Data Struk > Data List)
-    // Gunakan input manual jika user mengetik sesuatu, jika kosong fallback ke data DB
     let rawHp =
       manualHp ||
       strukData?.header?.inv_mem_hp ||
@@ -252,19 +226,14 @@ const PenjualanListScreen = ({navigation}) => {
       selectedInvoice?.Telp ||
       '';
 
-    // 3. Format & Bersihkan Nomor
     let targetHp = String(rawHp).trim();
-    targetHp = targetHp.replace(/[^0-9]/g, ''); // Hapus selain angka
+    targetHp = targetHp.replace(/[^0-9]/g, '');
 
-    // Logic 62
     if (targetHp.startsWith('0')) {
       targetHp = '62' + targetHp.slice(1);
     } else if (!targetHp.startsWith('62') && targetHp.length > 5) {
-      // Jika user ngetik "812..." tambahkan 62 di depan
       targetHp = '62' + targetHp;
     }
-
-    console.log('2. Nomor Final:', targetHp);
 
     if (targetHp.length < 10) {
       Alert.alert('Perhatian', 'Format nomor HP tidak valid (terlalu pendek).');
@@ -272,21 +241,10 @@ const PenjualanListScreen = ({navigation}) => {
     }
 
     try {
-      // 4. Panggil API
-      const response = await sendStrukWaApi(
-        {nomor: invNomor, hp: targetHp},
-        userToken,
-      );
-
-      console.log('3. API Response:', response.data);
-
-      // Gunakan Alert (bukan Toast) agar muncul di atas Modal
+      await sendStrukWaApi({nomor: invNomor, hp: targetHp}, userToken);
       Alert.alert('Berhasil', 'Struk sedang dikirim ke WhatsApp.');
     } catch (error) {
-      console.log('4. API Error:', error);
-
       const errMsg = error.response?.data?.message || 'Gagal mengirim WA.';
-      // Gunakan Alert agar error terbaca user
       Alert.alert('Gagal Kirim', errMsg);
     }
   };
@@ -295,7 +253,6 @@ const PenjualanListScreen = ({navigation}) => {
     navigation.navigate('PenjualanLangsung');
   };
 
-  // --- RENDER ITEM ---
   const renderItem = ({item}) => {
     const isLunas = item.SisaPiutang <= 0;
     const dateStr = new Date(item.Tanggal).toLocaleDateString('id-ID', {
@@ -305,7 +262,8 @@ const PenjualanListScreen = ({navigation}) => {
     });
 
     return (
-      <View style={styles.cardContainer}>
+      <View
+        style={[styles.cardContainer, isTablet && styles.cardContainerTablet]}>
         <TouchableOpacity
           style={styles.cardContent}
           onPress={() => handleOpenDetail(item)}>
@@ -327,13 +285,13 @@ const PenjualanListScreen = ({navigation}) => {
               <Text
                 style={[
                   styles.badgeText,
-                  isLunas ? {color: '#2E7D32'} : {color: '#C62828'},
+                  isLunas ? styles.badgeTextSuccess : styles.badgeTextWarning,
                 ]}>
                 {isLunas ? 'LUNAS' : 'BELUM'}
               </Text>
             </View>
 
-            <View style={{alignItems: 'flex-end'}}>
+            <View style={styles.footerRightCol}>
               <Text style={styles.valueTotal}>
                 {formatRupiah(item.Nominal)}
               </Text>
@@ -355,7 +313,6 @@ const PenjualanListScreen = ({navigation}) => {
     );
   };
 
-  // --- FOOTER ---
   const renderFooter = () => {
     if (invoices.length === 0 && isLoading) {
       return null;
@@ -383,18 +340,17 @@ const PenjualanListScreen = ({navigation}) => {
         </View>
       );
     }
-    return <View style={{height: 20}} />;
+    return <View style={styles.footerSpacer} />;
   };
 
   return (
     <SafeAreaView style={styles.container}>
-      {/* --- UI BARU: TAB TOGGLE MODE TRANSAKSI --- */}
       <View style={styles.modeContainer}>
         <TouchableOpacity
           style={[styles.modeBtn, !isBazaarMode && styles.modeActiveReguler]}
           onPress={() => {
             setIsBazaarMode(false);
-            setHasMore(true); // Reset pagination
+            setHasMore(true);
           }}>
           <Icon
             name="store"
@@ -411,7 +367,7 @@ const PenjualanListScreen = ({navigation}) => {
           style={[styles.modeBtn, isBazaarMode && styles.modeActiveBazaar]}
           onPress={() => {
             setIsBazaarMode(true);
-            setHasMore(true); // Reset pagination
+            setHasMore(true);
           }}>
           <Icon name="tent" size={16} color={isBazaarMode ? '#fff' : '#666'} />
           <Text
@@ -420,9 +376,7 @@ const PenjualanListScreen = ({navigation}) => {
           </Text>
         </TouchableOpacity>
       </View>
-      {/* ------------------------------------------- */}
 
-      {/* FILTER SECTION */}
       <View style={styles.filterContainer}>
         <View style={styles.dateRow}>
           <TouchableOpacity
@@ -445,7 +399,12 @@ const PenjualanListScreen = ({navigation}) => {
         </View>
 
         <View style={styles.searchRow}>
-          <Icon name="search" size={20} color="#888" style={{marginLeft: 10}} />
+          <Icon
+            name="search"
+            size={20}
+            color="#888"
+            style={styles.searchIcon}
+          />
           <TextInput
             style={styles.searchInput}
             placeholder="Cari No Invoice / Customer..."
@@ -457,13 +416,11 @@ const PenjualanListScreen = ({navigation}) => {
         </View>
       </View>
 
-      {/* SUMMARY */}
       <View style={styles.summaryContainer}>
         <Text style={styles.summaryLabel}>Total Penjualan</Text>
         <Text style={styles.summaryValue}>{formatRupiah(totalOmzet)}</Text>
       </View>
 
-      {/* DATE PICKERS */}
       <DatePicker
         modal
         open={openStartPicker}
@@ -487,19 +444,24 @@ const PenjualanListScreen = ({navigation}) => {
         onCancel={() => setOpenEndPicker(false)}
       />
 
-      {/* LIST INVOICE */}
       {isLoading && !isRefreshing ? (
         <ActivityIndicator
           size="large"
           color="#1976D2"
-          style={{marginTop: 50}}
+          style={styles.loadingIndicator}
         />
       ) : (
         <FlatList
           data={invoices}
           renderItem={renderItem}
           keyExtractor={item => item.Nomor}
-          contentContainerStyle={{padding: 10, paddingBottom: 80}}
+          key={isTablet ? 'grid' : 'list'}
+          numColumns={isTablet ? 2 : 1}
+          columnWrapperStyle={isTablet ? styles.columnWrapper : undefined}
+          contentContainerStyle={[
+            styles.listContent,
+            isTablet && styles.listContentTablet,
+          ]}
           refreshControl={
             <RefreshControl refreshing={isRefreshing} onRefresh={onRefresh} />
           }
@@ -510,19 +472,22 @@ const PenjualanListScreen = ({navigation}) => {
         />
       )}
 
-      {/* FAB ADD NEW */}
       <TouchableOpacity style={styles.fab} onPress={handleCreateNew}>
         <Icon name="plus" size={24} color="#fff" />
       </TouchableOpacity>
 
-      {/* MODAL DETAIL (READ ONLY) */}
       <Modal
-        animationType="slide"
+        animationType="fade"
         transparent={true}
         visible={modalVisible}
         onRequestClose={() => setModalVisible(false)}>
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+        <View
+          style={[styles.modalOverlay, isTablet && styles.modalOverlayTablet]}>
+          <View
+            style={[
+              styles.modalContent,
+              isTablet && styles.modalContentTablet,
+            ]}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Detail Invoice</Text>
               <TouchableOpacity onPress={() => setModalVisible(false)}>
@@ -539,7 +504,7 @@ const PenjualanListScreen = ({navigation}) => {
               <ActivityIndicator
                 size="large"
                 color="#1976D2"
-                style={{margin: 20}}
+                style={styles.detailLoading}
               />
             ) : (
               <FlatList
@@ -547,7 +512,7 @@ const PenjualanListScreen = ({navigation}) => {
                 keyExtractor={(item, index) => index.toString()}
                 renderItem={({item}) => (
                   <View style={styles.detailItem}>
-                    <View style={{flex: 1}}>
+                    <View style={styles.detailItemInfo}>
                       <Text style={styles.itemName}>{item.Nama}</Text>
                       <Text style={styles.itemMeta}>
                         {item.Ukuran} | {item.Jumlah} x{' '}
@@ -564,7 +529,7 @@ const PenjualanListScreen = ({navigation}) => {
                     </Text>
                   </View>
                 )}
-                style={{maxHeight: 300}}
+                style={styles.detailList}
               />
             )}
             <View style={styles.modalFooterActions}>
@@ -575,7 +540,7 @@ const PenjualanListScreen = ({navigation}) => {
                   name="printer"
                   size={18}
                   color="#fff"
-                  style={{marginRight: 8}}
+                  style={styles.actionIcon}
                 />
                 <Text style={styles.actionButtonText}>Preview / Cetak</Text>
               </TouchableOpacity>
@@ -589,12 +554,11 @@ const PenjualanListScreen = ({navigation}) => {
         </View>
       </Modal>
 
-      {/* STRUK MODAL */}
       <StrukModal
         visible={isStrukVisible}
         onClose={() => setStrukVisible(false)}
         data={strukData}
-        onSendWa={handleSendWa} // <--- SUDAH TERINTEGRASI
+        onSendWa={handleSendWa}
       />
     </SafeAreaView>
   );
@@ -603,7 +567,6 @@ const PenjualanListScreen = ({navigation}) => {
 const styles = StyleSheet.create({
   container: {flex: 1, backgroundColor: '#F2F2F2'},
 
-  // Filter & Summary
   filterContainer: {
     backgroundColor: '#fff',
     padding: 10,
@@ -634,6 +597,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     height: 36,
   },
+  searchIcon: {marginLeft: 10},
   searchInput: {flex: 1, paddingHorizontal: 10, fontSize: 13, color: '#333'},
 
   summaryContainer: {
@@ -650,7 +614,17 @@ const styles = StyleSheet.create({
   summaryLabel: {color: '#1565C0', fontWeight: '600', fontSize: 12},
   summaryValue: {color: '#1565C0', fontWeight: 'bold', fontSize: 14},
 
-  // COMPACT CARD
+  loadingIndicator: {marginTop: 50},
+
+  // LIST / GRID
+  listContent: {padding: 10, paddingBottom: 80},
+  listContentTablet: {
+    maxWidth: 900,
+    alignSelf: 'center',
+    width: '100%',
+  },
+  columnWrapper: {gap: 8},
+
   cardContainer: {
     flexDirection: 'row',
     backgroundColor: '#fff',
@@ -661,6 +635,9 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E0E0E0',
     height: 78,
+  },
+  cardContainerTablet: {
+    flex: 1,
   },
   cardContent: {
     flex: 1,
@@ -689,6 +666,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
+  footerRightCol: {alignItems: 'flex-end'},
   badge: {paddingHorizontal: 6, paddingVertical: 1, borderRadius: 3},
   badgeSuccess: {
     backgroundColor: '#E8F5E9',
@@ -701,6 +679,8 @@ const styles = StyleSheet.create({
     borderColor: '#FFCDD2',
   },
   badgeText: {fontSize: 9, fontWeight: 'bold'},
+  badgeTextSuccess: {color: '#2E7D32'},
+  badgeTextWarning: {color: '#C62828'},
 
   valueTotal: {fontSize: 13, fontWeight: 'bold', color: '#333'},
   piutangText: {fontSize: 9, color: '#D32F2F'},
@@ -728,7 +708,6 @@ const styles = StyleSheet.create({
   },
   emptyText: {textAlign: 'center', marginTop: 50, color: '#999', fontSize: 12},
 
-  // --- STYLES BARU FOOTER LOAD MORE ---
   loadMoreBtn: {
     padding: 10,
     backgroundColor: '#E3F2FD',
@@ -747,19 +726,27 @@ const styles = StyleSheet.create({
   },
   footerLoader: {paddingVertical: 20, alignItems: 'center'},
   footerText: {color: '#999', fontSize: 11, marginTop: 5},
+  footerSpacer: {height: 20},
 
-  // Modal Styles (Standard)
+  // MODAL DETAIL — center dialog di tablet
   modalOverlay: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'center',
     padding: 20,
   },
+  modalOverlayTablet: {
+    alignItems: 'center',
+  },
   modalContent: {
     backgroundColor: '#fff',
     borderRadius: 12,
     padding: 15,
     maxHeight: '85%',
+  },
+  modalContentTablet: {
+    width: 480,
+    maxHeight: '75%',
   },
   modalHeader: {
     flexDirection: 'row',
@@ -776,12 +763,15 @@ const styles = StyleSheet.create({
   },
   detailInvoiceNo: {fontSize: 11, color: '#1976D2', fontWeight: 'bold'},
   detailCustomer: {fontSize: 14, fontWeight: '600', color: '#333'},
+  detailLoading: {margin: 20},
+  detailList: {maxHeight: 300},
   detailItem: {
     flexDirection: 'row',
     borderBottomWidth: 1,
     borderColor: '#eee',
     paddingVertical: 8,
   },
+  detailItemInfo: {flex: 1},
   itemName: {fontSize: 13, fontWeight: '500', color: '#333'},
   itemMeta: {fontSize: 11, color: '#666', marginTop: 1},
   itemDiscount: {fontSize: 10, color: '#D32F2F'},
@@ -796,6 +786,7 @@ const styles = StyleSheet.create({
     padding: 10,
     borderRadius: 6,
   },
+  actionIcon: {marginRight: 8},
   actionButtonText: {color: '#fff', fontWeight: 'bold', fontSize: 13},
   closeButtonOutline: {
     flex: 0.4,
@@ -806,6 +797,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   closeButtonTextOutline: {color: '#666', fontWeight: 'bold', fontSize: 13},
+
   modeContainer: {
     flexDirection: 'row',
     backgroundColor: '#E0E0E0',

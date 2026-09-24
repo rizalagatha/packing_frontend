@@ -10,11 +10,13 @@ import {
   Alert,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Feather';
-import * as DB from '../services/Database'; // Pastikan import DB sudah benar
+import * as DB from '../services/Database';
+import {useResponsive} from '../hooks/useResponsive';
 
 const PaymentModal = ({visible, total, onClose, onFinish}) => {
+  const {isTablet} = useResponsive();
   const [payAmount, setPayAmount] = useState('0');
-  const [method, setMethod] = useState('CASH'); // CASH, CARD, VOUCHER
+  const [method, setMethod] = useState('CASH');
   const [change, setChange] = useState(0);
   const [rekeningList, setRekeningList] = useState([]);
   const [selectedRek, setSelectedRek] = useState(null);
@@ -24,11 +26,9 @@ const PaymentModal = ({visible, total, onClose, onFinish}) => {
     setChange(paid - total);
   }, [payAmount, total]);
 
-  // Load daftar rekening saat modal terbuka
   useEffect(() => {
     if (visible) {
       loadRekening();
-      // Reset pilihan saat buka modal
       setPayAmount('0');
       setMethod('CASH');
       setSelectedRek(null);
@@ -57,19 +57,15 @@ const PaymentModal = ({visible, total, onClose, onFinish}) => {
     }
   };
 
-  const formatNumber = num => {
-    return new Intl.NumberFormat('id-ID').format(num);
-  };
+  const formatNumber = num => new Intl.NumberFormat('id-ID').format(num);
 
   const submitPayment = () => {
     const paid = parseFloat(payAmount.replace(/,/g, '')) || 0;
 
-    // Validasi Tunai
     if (method === 'CASH' && paid < total) {
       return Alert.alert('Perhatian', 'Pembayaran tunai kurang!');
     }
 
-    // Validasi Card (Wajib pilih Bank)
     if (method === 'CARD') {
       if (!selectedRek) {
         return Alert.alert(
@@ -77,7 +73,6 @@ const PaymentModal = ({visible, total, onClose, onFinish}) => {
           'Pilih Rekening/Mesin EDC terlebih dahulu!',
         );
       }
-      // Jika Card, biasanya bayar pas, otomatis set payAmount ke total
       if (paid !== total) {
         return Alert.alert(
           'Info',
@@ -92,15 +87,15 @@ const PaymentModal = ({visible, total, onClose, onFinish}) => {
       bayar: paid,
       kembali: method === 'CASH' ? Math.max(0, change) : 0,
       metode: method,
-      bank_card: selectedRek ? selectedRek.rek_nomor : '', // inv_nocard
-      bank_name: selectedRek ? selectedRek.rek_nama : '', // inv_namabank
+      bank_card: selectedRek ? selectedRek.rek_nomor : '',
+      bank_name: selectedRek ? selectedRek.rek_nama : '',
     });
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent={true}>
-      <View style={styles.overlay}>
-        <SafeAreaView style={styles.sheet}>
+    <Modal visible={visible} animationType="fade" transparent={true}>
+      <View style={[styles.overlay, isTablet && styles.overlayTablet]}>
+        <SafeAreaView style={[styles.sheet, isTablet && styles.sheetTablet]}>
           <View style={styles.header}>
             <Text style={styles.headerTitle}>Pembayaran</Text>
             <TouchableOpacity onPress={onClose}>
@@ -136,7 +131,6 @@ const PaymentModal = ({visible, total, onClose, onFinish}) => {
               ))}
             </View>
 
-            {/* SELEKSI BANK JIKA METHOD CARD */}
             {method === 'CARD' && (
               <View style={styles.bankSection}>
                 <Text style={styles.sectionLabel}>
@@ -193,7 +187,6 @@ const PaymentModal = ({visible, total, onClose, onFinish}) => {
               </Text>
             </View>
 
-            {/* Keypad disembunyikan jika CARD (karena biasanya pas) kecuali mau diedit */}
             <View style={styles.keypad}>
               {[
                 ['7', '8', '9'],
@@ -205,7 +198,11 @@ const PaymentModal = ({visible, total, onClose, onFinish}) => {
                   {row.map(key => (
                     <TouchableOpacity
                       key={key}
-                      style={[styles.key, key === 'PAS' && styles.keyPas]}
+                      style={[
+                        styles.key,
+                        isTablet && styles.keyTablet,
+                        key === 'PAS' && styles.keyPas,
+                      ]}
                       onPress={() => handleKeyPress(key)}>
                       <Text
                         style={[
@@ -247,11 +244,25 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'flex-end',
   },
+  overlayTablet: {
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   sheet: {
     backgroundColor: '#fff',
     borderTopLeftRadius: 25,
     borderTopRightRadius: 25,
     maxHeight: '90%',
+  },
+  sheetTablet: {
+    width: 420,
+    maxHeight: '85%',
+    borderRadius: 20,
+    elevation: 10,
+    shadowColor: '#000',
+    shadowOffset: {width: 0, height: 4},
+    shadowOpacity: 0.2,
+    shadowRadius: 12,
   },
   header: {
     flexDirection: 'row',
@@ -277,7 +288,6 @@ const styles = StyleSheet.create({
   tabText: {fontWeight: 'bold', color: '#666'},
   tabTextActive: {color: '#fff'},
 
-  // Bank Section
   bankSection: {paddingHorizontal: 20, marginBottom: 15},
   sectionLabel: {
     fontSize: 12,
@@ -318,6 +328,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     elevation: 1,
   },
+  keyTablet: {
+    height: 44,
+  },
   keyPas: {backgroundColor: '#455A64'},
   keyText: {fontSize: 18, fontWeight: 'bold', color: '#333'},
   changeBox: {padding: 15, alignItems: 'center'},
@@ -333,22 +346,11 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   btnDoneText: {color: '#fff', fontWeight: 'bold', fontSize: 16},
-  bankNameActive: {
-    color: '#fff',
-  },
-  bankNumberActive: {
-    color: '#eee',
-  },
-  keyTextWhite: {
-    color: '#fff',
-  },
-  changeNegative: {
-    color: '#F44336',
-  },
-
-  changePositive: {
-    color: '#2E7D32',
-  },
+  bankNameActive: {color: '#fff'},
+  bankNumberActive: {color: '#eee'},
+  keyTextWhite: {color: '#fff'},
+  changeNegative: {color: '#F44336'},
+  changePositive: {color: '#2E7D32'},
 });
 
 export default PaymentModal;

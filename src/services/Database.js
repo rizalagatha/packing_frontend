@@ -33,6 +33,25 @@ export const initDB = async () => {
       );
     `);
 
+    await db.executeSql(`
+      CREATE TABLE IF NOT EXISTS barang_unit (
+        unit_serial TEXT PRIMARY KEY,
+        kode TEXT,
+        ukuran TEXT,
+        status_saat_download TEXT
+      );
+    `);
+
+    await db.executeSql(`
+      CREATE TABLE IF NOT EXISTS hasil_opname_unit (
+        unit_serial TEXT PRIMARY KEY,
+        lokasi TEXT,
+        cabang TEXT,
+        tgl_scan TEXT,
+        is_uploaded INTEGER DEFAULT 0
+      );
+    `);
+
     // 3. Tabel Hasil Scan (Transaksi)
     await db.executeSql(`
       CREATE TABLE IF NOT EXISTS hasil_opname (
@@ -71,6 +90,11 @@ export const initDB = async () => {
         'ALTER TABLE hasil_opname ADD COLUMN no_pack TEXT DEFAULT ""',
       );
     } catch (e) {}
+    try {
+      await db.executeSql(
+        'ALTER TABLE hasil_opname ADD COLUMN qty_unit_verified INTEGER DEFAULT 0',
+      );
+    } catch (e) {}
 
     // 3. Tabel Riwayat Upload (Log Lengkap)
     await db.executeSql(`
@@ -88,21 +112,23 @@ export const initDB = async () => {
 
     // Master Barang Bazar (Wajib ada di initDB agar search tidak error)
     await db.executeSql(`
-  CREATE TABLE IF NOT EXISTS bazar_barang (
-    barcode TEXT,
-    kode TEXT,
-    nama TEXT,
-    ukuran TEXT,
-    harga_jual REAL DEFAULT 0,
-    brg_minqty INTEGER DEFAULT 0, 
-    brg_hargakhusus REAL DEFAULT 0, 
-    kategori_kode TEXT,
-    tipe_produk TEXT,
-    promo_qty INTEGER DEFAULT 0, -- [BARU] Ambil dari kolom QTY Excel
-    keterangan TEXT,             -- [BARU] Ambil dari kolom KETERANGAN Excel (BOX 1, dll)
-    PRIMARY KEY (barcode, kode, ukuran)
-  );
-`);
+      CREATE TABLE IF NOT EXISTS bazar_barang (
+        barcode TEXT,
+        kode TEXT,
+        nama TEXT,
+        ukuran TEXT,
+        harga_jual REAL DEFAULT 0,
+        brg_minqty INTEGER DEFAULT 0, 
+        brg_hargakhusus REAL DEFAULT 0, 
+        kategori_kode TEXT,
+        tipe_produk TEXT,
+        promo_qty INTEGER DEFAULT 0,
+        keterangan TEXT,
+        gambar_url TEXT,
+        jenis_kain TEXT,
+        PRIMARY KEY (barcode, kode, ukuran)
+      );
+    `);
 
     // Master Customer Bazar
     await db.executeSql(`
@@ -225,6 +251,8 @@ export const initDB = async () => {
     await addBazarColumn('promo_qty', 'INTEGER DEFAULT 0');
     await addBazarColumn('keterangan', 'TEXT');
     await addBazarColumn('harga_spesial', 'REAL DEFAULT 0');
+    await addBazarColumn('gambar_url', 'TEXT');
+    await addBazarColumn('jenis_kain', 'TEXT');
 
     await repairData();
 
@@ -260,8 +288,8 @@ export const insertMasterBarangBazar = async (items, onProgress) => {
           chunk.forEach(item => {
             tx.executeSql(
               `INSERT OR REPLACE INTO bazar_barang 
-            (barcode, kode, nama, ukuran, harga_jual, harga_spesial, brg_minqty, brg_hargakhusus, kategori_kode, tipe_produk, promo_qty, keterangan) 
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (barcode, kode, nama, ukuran, harga_jual, harga_spesial, brg_minqty, brg_hargakhusus, kategori_kode, tipe_produk, promo_qty, keterangan, gambar_url, jenis_kain) 
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
               [
                 item.barcode,
                 item.kode,
@@ -273,8 +301,10 @@ export const insertMasterBarangBazar = async (items, onProgress) => {
                 item.brg_hargakhusus || 0,
                 item.kategori,
                 item.tipe_produk,
-                item.promo_qty || 0, // [DATA BARU]
-                item.keterangan || '', // [DATA BARU]
+                item.promo_qty || 0,
+                item.keterangan || '',
+                item.gambar_url || null,
+                item.jenis_kain || '', // <-- BARU
               ],
             );
           });
@@ -592,30 +622,37 @@ export const searchBazarProductsOptimized = async (
   query = '',
   kategori = 'SEMUA',
   tipe = 'SEMUA',
+  offset = 0,
+  limit = 60,
+  jenisKain = 'SEMUA',
 ) => {
   if (!db) {
     await initDB();
   }
   const lowerQuery = `%${query.toLowerCase()}%`;
 
-  // Base Query
   let sql =
     'SELECT * FROM bazar_barang WHERE (nama LIKE ? OR barcode LIKE ? OR kode LIKE ?)';
   let params = [lowerQuery, lowerQuery, lowerQuery];
 
-  // Logika Filter Kategori
   if (kategori !== 'SEMUA' && kategori !== '') {
     sql += ' AND kategori_kode = ?';
     params.push(kategori);
   }
 
-  // Logika Filter Tipe Produk
   if (tipe !== 'SEMUA' && tipe !== '') {
     sql += ' AND tipe_produk = ?';
     params.push(tipe);
   }
 
-  sql += ' LIMIT 100';
+  if (jenisKain !== 'SEMUA' && jenisKain !== '') {
+    sql += ' AND jenis_kain = ?';
+    params.push(jenisKain);
+  }
+
+  sql +=
+    ' ORDER BY (gambar_url IS NULL OR gambar_url = "") ASC, kode ASC LIMIT ? OFFSET ?';
+  params.push(limit, offset);
 
   try {
     const [results] = await db.executeSql(sql, params);
@@ -623,7 +660,7 @@ export const searchBazarProductsOptimized = async (
     for (let i = 0; i < results.rows.length; i++) {
       temp.push(results.rows.item(i));
     }
-    return temp; // WAJIB return array
+    return temp;
   } catch (error) {
     console.error('Gagal search produk:', error);
     return [];
@@ -643,6 +680,20 @@ export const getBazarCategories = async () => {
   let temp = [];
   for (let i = 0; i < results.rows.length; i++) {
     temp.push(results.rows.item(i).kategori_kode);
+  }
+  return temp;
+};
+
+export const getBazarJenisKain = async () => {
+  if (!db) {
+    await initDB();
+  }
+  const [results] = await db.executeSql(
+    'SELECT DISTINCT jenis_kain FROM bazar_barang WHERE jenis_kain IS NOT NULL AND jenis_kain != ""',
+  );
+  let temp = [];
+  for (let i = 0; i < results.rows.length; i++) {
+    temp.push(results.rows.item(i).jenis_kain);
   }
   return temp;
 };
@@ -744,40 +795,12 @@ export const markBazarSalesUploaded = async soNomor => {
  * @param {Object} item - Produk yang sedang dicek
  * @param {Array} cart - Seluruh isi keranjang belanja saat ini
  */
-export const getDynamicPrice = (item, cart) => {
+export const getDynamicPrice = item => {
   const hargaSpesial = parseFloat(item.harga_spesial) || 0;
-  const keterangan = (item.keterangan || '').trim().toUpperCase();
   const hargaJual = parseFloat(item.harga_jual) || 0;
 
-  // 1. PRIORITAS 1: Harga Spesial (Harga khusus per barcode)
   if (hargaSpesial > 0) {
     return hargaSpesial;
-  }
-
-  // 2. PRIORITAS 2: Item Diskon 25%
-  if (keterangan.includes('25%')) {
-    return hargaJual * 0.75; // Potong langsung 25%
-  }
-
-  // 3. PRIORITAS 3: Logika Bundling (Paket 2, 3, 4, 5)
-  const promoQty = parseInt(item.promo_qty) || 0;
-  const boxGroup = item.keterangan;
-
-  const totalInBox = cart
-    .filter(it => it.keterangan === boxGroup)
-    .reduce((sum, it) => sum + it.qty, 0);
-
-  if (promoQty > 1) {
-    if (totalInBox >= promoQty) {
-      const jumlahPaket = Math.floor(totalInBox / promoQty);
-      const sisaEcer = totalInBox % promoQty;
-      const hargaEcerAsli = getHargaEcerAsli(item);
-
-      const totalBiayaGrup = jumlahPaket * 100000 + sisaEcer * hargaEcerAsli;
-      return totalBiayaGrup / totalInBox;
-    } else {
-      return getHargaEcerAsli(item);
-    }
   }
 
   return hargaJual;
@@ -864,7 +887,6 @@ export const getMasterRekening = async () => {
 
 export const getHargaEcerAsli = item => {
   const hargaSpesial = parseFloat(item.harga_spesial) || 0;
-  const promoQty = parseInt(item.promo_qty) || 0;
   const hargaJual = parseFloat(item.harga_jual) || 0;
 
   // Jika harga spesial, maka ecer = spesial (karena tidak ada diskon lagi)
@@ -872,16 +894,114 @@ export const getHargaEcerAsli = item => {
     return hargaSpesial;
   }
 
-  // Jika bundling, hitung pinalti ecer (hargaJual + 5000)
-  if (promoQty > 1) {
-    let hargaEcer = Math.floor(100000 / promoQty) + 5000;
-    if (promoQty === 3) {
-      hargaEcer = 38500;
-    }
-    return hargaEcer;
-  }
-
   return hargaJual;
+};
+
+export const insertMasterUnit = async (units, onProgress) => {
+  if (!db) {
+    await initDB();
+  }
+  await db.executeSql('DELETE FROM barang_unit');
+  const batchSize = 1000;
+  const total = units.length;
+  for (let i = 0; i < total; i += batchSize) {
+    const chunk = units.slice(i, i + batchSize);
+    await new Promise((resolve, reject) => {
+      db.transaction(
+        tx => {
+          chunk.forEach(u => {
+            tx.executeSql(
+              'INSERT OR REPLACE INTO barang_unit (unit_serial, kode, ukuran, status_saat_download) VALUES (?, ?, ?, ?)',
+              [u.unit_serial, u.unit_kode, u.unit_ukuran, u.unit_status],
+            );
+          });
+        },
+        reject,
+        resolve,
+      );
+    });
+    if (onProgress) onProgress(Math.min(i + batchSize, total), total);
+  }
+  return true;
+};
+
+export const getUnitBySerial = async serial => {
+  if (!db) {
+    await initDB();
+  }
+  const [results] = await db.executeSql(
+    'SELECT * FROM barang_unit WHERE unit_serial = ?',
+    [String(serial).trim()],
+  );
+  return results.rows.length > 0 ? results.rows.item(0) : null;
+};
+
+export const isUnitAlreadyScanned = async serial => {
+  if (!db) {
+    await initDB();
+  }
+  const [results] = await db.executeSql(
+    'SELECT unit_serial FROM hasil_opname_unit WHERE unit_serial = ?',
+    [String(serial).trim()],
+  );
+  return results.rows.length > 0;
+};
+
+export const insertUnitScan = async (serial, lokasi, cabang) => {
+  if (!db) {
+    await initDB();
+  }
+  const tgl = new Date().toISOString();
+  await db.executeSql(
+    'INSERT OR REPLACE INTO hasil_opname_unit (unit_serial, lokasi, cabang, tgl_scan, is_uploaded) VALUES (?, ?, ?, ?, 0)',
+    [
+      String(serial).trim(),
+      String(lokasi).trim().toUpperCase(),
+      String(cabang).trim().toUpperCase(),
+      tgl,
+    ],
+  );
+};
+
+export const getBarangByKodeUkuran = async (kode, ukuran) => {
+  if (!db) {
+    await initDB();
+  }
+  const [results] = await db.executeSql(
+    'SELECT * FROM barang WHERE kode = ? AND ukuran = ? LIMIT 1',
+    [kode, ukuran],
+  );
+  return results.rows.length > 0 ? results.rows.item(0) : null;
+};
+
+export const getPendingOpnameUnits = async cabang => {
+  if (!db) {
+    await initDB();
+  }
+  const [results] = await db.executeSql(
+    'SELECT unit_serial, lokasi FROM hasil_opname_unit WHERE is_uploaded = 0 AND cabang = ?',
+    [cabang],
+  );
+  let temp = [];
+  for (let i = 0; i < results.rows.length; i++) temp.push(results.rows.item(i));
+  return temp;
+};
+
+export const markUnitsAsUploaded = async cabang => {
+  if (!db) {
+    await initDB();
+  }
+  await db.executeSql(
+    'UPDATE hasil_opname_unit SET is_uploaded = 1 WHERE is_uploaded = 0 AND cabang = ?',
+    [cabang],
+  );
+};
+
+export const clearOpnameUnit = async () => {
+  if (!db) {
+    await initDB();
+  }
+  await db.executeSql('DELETE FROM hasil_opname_unit');
 };
 
 // --- FUNGSI MASTER LOKASI [BARU] ---
@@ -1007,36 +1127,40 @@ export const getBarangByBarcode = async barcode => {
 };
 
 // --- FUNGSI TRANSAKSI (OPNAME) ---
-export const incrementOpnameQty = async (barcode, lokasi, cabang) => {
+export const incrementOpnameQty = async (
+  barcode,
+  lokasi,
+  cabang,
+  isVerified = false,
+) => {
   if (!db) {
     await initDB();
   }
   const tgl = new Date().toISOString();
 
-  // CLEANUP: Hapus nol di depan dan spasi
   const cleanBarcode = String(barcode).trim();
   const cleanLokasi = String(lokasi).trim().toUpperCase();
   const cleanCabang = String(cabang).trim().toUpperCase();
 
-  // Filter SELECT menyertakan cabang agar tidak mengambil data cabang lain
   const [check] = await db.executeSql(
     'SELECT qty_fisik, is_uploaded FROM hasil_opname WHERE barcode = ? AND lokasi = ? AND cabang = ? AND is_uploaded = 0',
     [cleanBarcode, cleanLokasi, cleanCabang],
   );
+
+  const verifiedIncrement = isVerified ? 1 : 0;
 
   if (check.rows.length > 0) {
     const item = check.rows.item(0);
     const newQty = item.qty_fisik + 1;
 
     await db.executeSql(
-      'UPDATE hasil_opname SET qty_fisik = ?, tgl_scan = ? WHERE barcode = ? AND lokasi = ? AND cabang = ? AND is_uploaded = 0',
-      [newQty, tgl, cleanBarcode, cleanLokasi, cleanCabang],
+      'UPDATE hasil_opname SET qty_fisik = ?, qty_unit_verified = qty_unit_verified + ?, tgl_scan = ? WHERE barcode = ? AND lokasi = ? AND cabang = ? AND is_uploaded = 0',
+      [newQty, verifiedIncrement, tgl, cleanBarcode, cleanLokasi, cleanCabang],
     );
   } else {
-    // Kalau belum ada, insert baru
     await db.executeSql(
-      'INSERT INTO hasil_opname (barcode, qty_fisik, lokasi, cabang, tgl_scan, is_uploaded) VALUES (?, ?, ?, ?, ?, 0)',
-      [cleanBarcode, 1, cleanLokasi, cleanCabang, tgl],
+      'INSERT INTO hasil_opname (barcode, qty_fisik, qty_unit_verified, lokasi, cabang, tgl_scan, is_uploaded) VALUES (?, ?, ?, ?, ?, ?, 0)',
+      [cleanBarcode, 1, verifiedIncrement, cleanLokasi, cleanCabang, tgl],
     );
   }
 };
@@ -1167,13 +1291,12 @@ export const decrementOpnameQty = async (barcode, lokasi, cabang) => {
   }
   const tgl = new Date().toISOString();
 
-  // [FIX] Samakan cara bersih-bersih barcode dengan fungsi increment
   const cleanBarcode = String(barcode).trim();
   const cleanLokasi = String(lokasi).trim().toUpperCase();
   const cleanCabang = String(cabang).trim().toUpperCase();
 
   const [check] = await db.executeSql(
-    'SELECT qty_fisik, is_uploaded FROM hasil_opname WHERE barcode = ? AND lokasi = ? AND cabang = ?',
+    'SELECT qty_fisik, is_uploaded, qty_unit_verified FROM hasil_opname WHERE barcode = ? AND lokasi = ? AND cabang = ?',
     [cleanBarcode, cleanLokasi, cleanCabang],
   );
 
@@ -1184,9 +1307,11 @@ export const decrementOpnameQty = async (barcode, lokasi, cabang) => {
     }
 
     if (item.qty_fisik > 1) {
+      const newQty = item.qty_fisik - 1;
+      const newVerified = Math.min(item.qty_unit_verified || 0, newQty);
       await db.executeSql(
-        'UPDATE hasil_opname SET qty_fisik = ?, tgl_scan = ? WHERE barcode = ? AND lokasi = ? AND cabang = ?',
-        [item.qty_fisik - 1, tgl, cleanBarcode, cleanLokasi, cleanCabang],
+        'UPDATE hasil_opname SET qty_fisik = ?, qty_unit_verified = ?, tgl_scan = ? WHERE barcode = ? AND lokasi = ? AND cabang = ?',
+        [newQty, newVerified, tgl, cleanBarcode, cleanLokasi, cleanCabang],
       );
     } else {
       await db.executeSql(
@@ -1434,10 +1559,27 @@ export const updateOpnameQtyManual = async (
     await initDB();
   }
   const tgl = new Date().toISOString();
-  await db.executeSql(
-    'UPDATE hasil_opname SET qty_fisik = ?, tgl_scan = ? WHERE barcode = ? AND lokasi = ? AND cabang = ? AND is_uploaded = 0',
-    [newQty, tgl, barcode, lokasi, cabang],
+
+  const [check] = await db.executeSql(
+    'SELECT qty_unit_verified FROM hasil_opname WHERE barcode = ? AND lokasi = ? AND cabang = ? AND is_uploaded = 0',
+    [barcode, lokasi, cabang],
   );
+
+  if (check.rows.length > 0) {
+    const clampedVerified = Math.min(
+      check.rows.item(0).qty_unit_verified || 0,
+      newQty,
+    );
+    await db.executeSql(
+      'UPDATE hasil_opname SET qty_fisik = ?, qty_unit_verified = ?, tgl_scan = ? WHERE barcode = ? AND lokasi = ? AND cabang = ? AND is_uploaded = 0',
+      [newQty, clampedVerified, tgl, barcode, lokasi, cabang],
+    );
+  } else {
+    await db.executeSql(
+      'UPDATE hasil_opname SET qty_fisik = ?, tgl_scan = ? WHERE barcode = ? AND lokasi = ? AND cabang = ? AND is_uploaded = 0',
+      [newQty, tgl, barcode, lokasi, cabang],
+    );
+  }
 };
 
 // [PERBAIKAN FUNGSI SUMMARY BULK]

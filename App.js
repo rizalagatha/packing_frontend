@@ -5,7 +5,7 @@ import {
 } from '@react-navigation/native';
 import {createNativeStackNavigator} from '@react-navigation/native-stack';
 import Toast, {BaseToast, ErrorToast} from 'react-native-toast-message';
-import {PermissionsAndroid, Platform, Alert} from 'react-native';
+import {PermissionsAndroid, Platform} from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import notifee, {AndroidImportance} from '@notifee/react-native';
 
@@ -51,6 +51,8 @@ import SoScanScreen from './src/screens/SoScanScreen';
 import MintaBahanBrowseScreen from './src/screens/MintaBahanBrowseScreen';
 import MintaBahanDetailScreen from './src/screens/MintaBahanDetailScreen';
 import MintaBahanFormScreen from './src/screens/MintaBahanFormScreen';
+import BukuTamuBrowseScreen from './src/screens/BukuTamuBrowseScreen';
+import BukuTamuDetailScreen from './src/screens/BukuTamuDetailScreen';
 
 const Stack = createNativeStackNavigator();
 
@@ -441,6 +443,24 @@ const App = () => {
               name="MintaBahanForm"
               component={MintaBahanFormScreen}
               options={{title: 'Form Permintaan Bahan'}}
+            />
+            <Stack.Screen
+              name="BukuTamuBrowse"
+              component={BukuTamuBrowseScreen}
+              options={{
+                title: 'Buku Tamu Pameran',
+                headerStyle: {backgroundColor: '#E91E63'},
+                headerTintColor: '#fff',
+              }}
+            />
+            <Stack.Screen
+              name="BukuTamuDetail"
+              component={BukuTamuDetailScreen}
+              options={{
+                title: 'Detail Sesi',
+                headerStyle: {backgroundColor: '#E91E63'},
+                headerTintColor: '#fff',
+              }}
             />
           </>
         )}

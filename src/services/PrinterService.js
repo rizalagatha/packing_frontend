@@ -1,9 +1,5 @@
 import {BLEPrinter} from 'react-native-thermal-receipt-printer-image-qr';
-import {
-  LOGO_BASE64,
-  ICON_IG_BASE64,
-  ICON_FB_BASE64,
-} from '../constants/LogoStruk';
+import {getStrukAssets} from '../constants/StrukAssets';
 
 const PRINTER_WIDTH = 32; // Lebar karakter 58mm (standar 32)
 
@@ -35,8 +31,9 @@ const printIcon = async base64 => {
   }
 };
 
-const printStruk = async data => {
+const printStruk = async (data, cabang) => {
   const {header, details} = data;
+  const {LOGO_BASE64} = getStrukAssets(cabang);
 
   try {
     // --- 0. CETAK LOGO ---
@@ -134,9 +131,10 @@ const printStruk = async data => {
       0,
     );
     const donasi = totalQty * 500;
+    const namaToko = header.gdg_inv_nama || 'Kaosan';
 
     text += '<C>Dengan membeli produk ini,</C>\n';
-    text += '<C>Kaosan telah menyisihkan/peduli</C>\n'; // Teks dipotong agar muat 58mm
+    text += `<C>${namaToko} telah menyisihkan/peduli</C>\n`; // Teks dipotong agar muat 58mm
     text += '<C>dengan sesama yg membutuhkan</C>\n';
     text += `<C>sebesar ${formatRupiah(donasi)}</C>\n\n`; // Format Rupiah yang benar
 
@@ -164,8 +162,9 @@ const printStruk = async data => {
   }
 };
 
-const printStrukBazar = async data => {
+const printStrukBazar = async (data, cabang) => {
   const {header, details} = data;
+  const {LOGO_BASE64} = getStrukAssets(cabang);
 
   try {
     // 0. CETAK LOGO

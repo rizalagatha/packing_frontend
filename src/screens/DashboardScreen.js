@@ -27,6 +27,7 @@ import Icon from 'react-native-vector-icons/Feather';
 import LinearGradient from 'react-native-linear-gradient';
 import ManagementDashboardScreen from './ManagementDashboardScreen';
 import LostOrderWidget from '../components/LostOrderWidget';
+import BukuTamuWidget from '../components/BukuTamuWidget';
 // Import API yang dibutuhkan untuk otorisasi
 import {
   getPendingAuthorizationApi,
@@ -283,6 +284,7 @@ const DashboardScreen = ({navigation}) => {
   const [processingAuth, setProcessingAuth] = useState(null);
   const [expandedBranch, setExpandedBranch] = useState(null);
   const [isLostOrderVisible, setIsLostOrderVisible] = useState(false);
+  const [isBukuTamuVisible, setIsBukuTamuVisible] = useState(false);
 
   const [mintaBahanPendingCount, setMintaBahanPendingCount] = useState(0);
 
@@ -488,6 +490,16 @@ const DashboardScreen = ({navigation}) => {
       iconColor: '#E91E63',
       bgColor: '#FCE4EC',
       onPress: () => navigation.navigate('BazarSalesHistory'),
+      allowed: isBazarUser,
+    },
+    {
+      group: 'Bazar / Pameran',
+      title: 'Buku Tamu',
+      desc: 'Catat pengunjung pameran',
+      iconName: 'book-open',
+      iconColor: '#E91E63',
+      bgColor: '#FCE4EC',
+      onPress: () => navigation.navigate('BukuTamuBrowse'),
       allowed: isBazarUser,
     },
     // GUDANG
@@ -986,6 +998,11 @@ const DashboardScreen = ({navigation}) => {
         onClose={() => setIsLostOrderVisible(false)}
       />
 
+      <BukuTamuWidget
+        visible={isBukuTamuVisible}
+        onClose={() => setIsBukuTamuVisible(false)}
+      />
+
       {userInfo?.cabang?.startsWith('K') &&
         !['KDC', 'KBS'].includes(userInfo?.cabang) &&
         !isBazarUser && (
@@ -996,6 +1013,15 @@ const DashboardScreen = ({navigation}) => {
             <Icon name="user-x" size={24} color="#FFF" />
           </TouchableOpacity>
         )}
+
+      {isBazarUser && (
+        <TouchableOpacity
+          style={styles.fabLostOrder}
+          onPress={() => setIsBukuTamuVisible(true)}
+          activeOpacity={0.8}>
+          <Icon name="book-open" size={24} color="#FFF" />
+        </TouchableOpacity>
+      )}
     </View>
   );
 };
