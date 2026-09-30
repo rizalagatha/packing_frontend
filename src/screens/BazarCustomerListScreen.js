@@ -1,4 +1,4 @@
-import React, {useState, useEffect, useCallback} from 'react';
+import React, {useState, useEffect, useCallback, useContext} from 'react';
 import {
   View,
   Text,
@@ -8,12 +8,14 @@ import {
   TouchableOpacity,
   SafeAreaView,
 } from 'react-native';
-import * as DB from '../services/Database';
+import {AuthContext} from '../context/AuthContext';
+import {searchBazarCustomersApi} from '../api/ApiService';
 import Icon from 'react-native-vector-icons/Feather';
 import {useResponsive} from '../hooks/useResponsive';
 
 const BazarCustomerListScreen = ({navigation}) => {
   const {isTablet} = useResponsive();
+  const {userToken} = useContext(AuthContext);
   const [searchQuery, setSearchQuery] = useState('');
   const [customers, setCustomers] = useState([]);
 
@@ -22,10 +24,13 @@ const BazarCustomerListScreen = ({navigation}) => {
     let isActive = true;
 
     const timer = setTimeout(async () => {
-      const data = await DB.searchBazarCustomers(searchQuery);
-
-      if (isActive) {
-        setCustomers(data);
+      try {
+        const res = await searchBazarCustomersApi(searchQuery, userToken);
+        if (isActive) {
+          setCustomers(res.data.data || []);
+        }
+      } catch (error) {
+        console.log('Gagal cari customer:', error);
       }
     }, 300);
 
@@ -33,7 +38,7 @@ const BazarCustomerListScreen = ({navigation}) => {
       isActive = false;
       clearTimeout(timer);
     };
-  }, [searchQuery]);
+  }, [searchQuery, userToken]);
 
   const handleSelect = useCallback(
     item => {

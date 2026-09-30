@@ -1,4 +1,10 @@
-import React, {useState, useEffect, useCallback} from 'react';
+import React, {
+  useState,
+  useEffect,
+  useCallback,
+  useContext,
+  useRef,
+} from 'react';
 import {
   View,
   Text,
@@ -10,9 +16,15 @@ import {
   ScrollView,
   ActivityIndicator,
 } from 'react-native';
-import * as DB from '../services/Database';
+import {AuthContext} from '../context/AuthContext';
+import {
+  searchBazarCatalogApi,
+  getBazarFilterOptionsApi,
+} from '../api/ApiService';
 import Icon from 'react-native-vector-icons/Feather';
 import {useResponsive} from '../hooks/useResponsive';
+
+const PAGE_SIZE = 60;
 
 const formatRupiah = val => {
   const number = Number(val);
@@ -187,6 +199,11 @@ const ProductGroupCard = ({group, onAdd}) => {
 
 const BazarProductListScreen = ({navigation}) => {
   const {isTablet} = useResponsive();
+  const {userToken} = useContext(AuthContext);
+  const reqRef = useRef(0);
+  const [isLoadingMore, setIsLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [products, setProducts] = useState([]);
 
@@ -203,21 +220,76 @@ const BazarProductListScreen = ({navigation}) => {
 
   // --- PENTING: fetchProducts didefinisikan SEBELUM useEffect yang memakainya ---
   const fetchProducts = useCallback(async () => {
+    reqRef.current += 1;
+    const reqId = reqRef.current;
     setIsLoading(true);
     try {
-      const data = await DB.searchBazarProductsOptimized(
-        searchQuery,
-        activeCat,
-        activeType,
-        activeJenisKain,
+      const res = await searchBazarCatalogApi(
+        {
+          q: searchQuery,
+          kategori: activeCat,
+          tipe: activeType,
+          jenisKain: activeJenisKain,
+          offset: 0,
+          limit: PAGE_SIZE,
+        },
+        userToken,
       );
+      if (reqId !== reqRef.current) {
+        return;
+      }
+      const data = res.data.data || [];
       setProducts(data);
+      setHasMore(data.length === PAGE_SIZE);
     } catch (error) {
       console.log('Gagal cari produk:', error);
     } finally {
-      setIsLoading(false);
+      if (reqId === reqRef.current) {
+        setIsLoading(false);
+      }
     }
-  }, [searchQuery, activeCat, activeType, activeJenisKain]);
+  }, [searchQuery, activeCat, activeType, activeJenisKain, userToken]);
+
+  const loadMore = useCallback(async () => {
+    if (isLoading || isLoadingMore || !hasMore) {
+      return;
+    }
+    const reqId = reqRef.current;
+    setIsLoadingMore(true);
+    try {
+      const res = await searchBazarCatalogApi(
+        {
+          q: searchQuery,
+          kategori: activeCat,
+          tipe: activeType,
+          jenisKain: activeJenisKain,
+          offset: products.length,
+          limit: PAGE_SIZE,
+        },
+        userToken,
+      );
+      if (reqId !== reqRef.current) {
+        return;
+      }
+      const data = res.data.data || [];
+      setProducts(prev => [...prev, ...data]);
+      setHasMore(data.length === PAGE_SIZE);
+    } catch (error) {
+      console.log('Gagal load more produk:', error);
+    } finally {
+      setIsLoadingMore(false);
+    }
+  }, [
+    isLoading,
+    isLoadingMore,
+    hasMore,
+    searchQuery,
+    activeCat,
+    activeType,
+    activeJenisKain,
+    products.length,
+    userToken,
+  ]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -226,19 +298,21 @@ const BazarProductListScreen = ({navigation}) => {
     return () => clearTimeout(timer);
   }, [fetchProducts]);
 
-  const loadFilters = async () => {
-    const cats = (await DB.getBazarCategories?.()) || [];
-    const typs = (await DB.getBazarTypes?.()) || [];
-    const kains = (await DB.getBazarJenisKain?.()) || []; // <-- fungsi baru, perlu ditambahkan di Database.js
-
-    setCategories(['SEMUA', ...cats]);
-    setTypes(['SEMUA', ...typs]);
-    setJenisKainList(['SEMUA', ...kains]);
-  };
+  const loadFilters = useCallback(async () => {
+    try {
+      const res = await getBazarFilterOptionsApi(userToken);
+      const {kategori, tipe, jenisKain} = res.data.data;
+      setCategories(['SEMUA', ...kategori]);
+      setTypes(['SEMUA', ...tipe]);
+      setJenisKainList(['SEMUA', ...jenisKain]);
+    } catch (error) {
+      console.log('Gagal load filter:', error);
+    }
+  }, [userToken]);
 
   useEffect(() => {
     loadFilters();
-  }, []);
+  }, [loadFilters]);
 
   const handleAddToCart = (product, qty) => {
     navigation.navigate('BazarCashier', {
@@ -347,6 +421,8 @@ const BazarProductListScreen = ({navigation}) => {
       contentContainerStyle={styles.listPadding}
       removeClippedSubviews={true}
       initialNumToRender={10}
+      onEndReached={loadMore}
+      onEndReachedThreshold={0.5}
       ListEmptyComponent={
         <View style={styles.emptyState}>
           <Icon name="package" size={50} color="#DDD" />

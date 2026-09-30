@@ -184,51 +184,46 @@ const printStrukBazar = async (data, cabang) => {
     // 2. INFO NOTA
     text += `No: ${header.so_nomor}\n`;
     text += `Tgl: ${new Date(header.so_tanggal).toLocaleDateString('id-ID')}\n`;
-    text += `Kasir: ${header.so_user_nama || header.so_user_kasir}\n`; // Gunakan nama jika ada
+    text += `Kasir: ${header.so_user_nama || header.so_user_kasir}\n`;
     text += `Cus: ${header.cus_nama || 'UMUM'}\n`;
     text += '<C>--------------------------------</C>\n';
 
-    // 3. ITEMS & CALCULATION (Hanya satu loop di sini)
-    let calculatedSubTotal = 0;
+    // 3. ITEMS: harga dan diskon dari nota (tanpa rumus tebakan)
+    let subTotalGross = 0;
+    let totalDiskon = 0;
 
     details.forEach(item => {
-      const promoQty = parseInt(item.promo_qty) || 0;
-      const qty = item.sod_qty || item.qty || 0;
+      const qty = parseFloat(item.sod_qty || item.qty || 0);
       const unit = item.sod_satuan_kasir || item.unit || 'PCS';
+      const harga = parseFloat(item.harga || item.sod_harga || 0);
+      const diskonSatuan = parseFloat(item.diskon) || 0;
 
-      // Tentukan harga ecer asli (Satuan + Pinalti 5rb)
-      let hargaEcer = item.harga_jual;
-      if (promoQty > 1) {
-        hargaEcer = Math.floor(100000 / promoQty) + 5000;
-        if (promoQty === 3) {
-          hargaEcer = 38500;
-        }
-      }
+      subTotalGross += qty * harga;
+      totalDiskon += qty * diskonSatuan;
 
-      const totalBaris = qty * hargaEcer;
-      calculatedSubTotal += totalBaris;
-
-      // Cetak baris barang
-      text += `${item.nama || 'Barang'}\n`;
+      const ukuran = item.ukuran || item.sod_ukuran || '';
+      text += `${item.nama || 'Barang'}${ukuran ? ` (${ukuran})` : ''}\n`;
       text += formatRow(
-        `${qty} ${unit} x ${formatRupiah(hargaEcer)}`,
-        formatRupiah(totalBaris),
+        `${qty} ${unit} x ${formatRupiah(harga)}`,
+        formatRupiah(qty * harga),
       );
+      if (diskonSatuan > 0) {
+        text += formatRow('  Disc', `-${formatRupiah(qty * diskonSatuan)}`);
+      }
     });
 
     text += '<C>--------------------------------</C>\n';
 
-    // 4. SUMMARY (Logika Hemat)
-    const grandTotal = header.so_total || 0;
-    const hemat = calculatedSubTotal - grandTotal;
+    // 4. SUMMARY: Total - Hemat = Grand Total
+    const grandTotal =
+      parseFloat(header.so_total) > 0
+        ? parseFloat(header.so_total)
+        : subTotalGross - totalDiskon;
 
-    text += formatRow('TOTAL', formatRupiah(calculatedSubTotal));
-
-    if (hemat > 0) {
-      // Baris ini akan menunjukkan penghematan pembeli
-      text += formatRow('TOTAL HEMAT', `-${formatRupiah(hemat)}`);
+    text += formatRow('TOTAL', formatRupiah(subTotalGross));
+    if (totalDiskon > 0) {
+      text += formatRow('TOTAL HEMAT', `-${formatRupiah(totalDiskon)}`);
     }
-
     text += formatRow('GRAND TOTAL', formatRupiah(grandTotal), true);
     text += formatRow('BAYAR', formatRupiah(header.so_bayar));
     text += formatRow('KEMBALI', formatRupiah(header.so_kembali));

@@ -135,6 +135,8 @@ const PackingListScreen = ({navigation, route}) => {
   const [scanMode, setScanMode] = useState('packing');
   const [scannedPacks, setScannedPacks] = useState(new Set());
 
+  const [permintaanKeys, setPermintaanKeys] = useState(new Set());
+
   const [isSearchVisible, setIsSearchVisible] = useState(false);
   const [searchMode, setSearchMode] = useState('STORE');
 
@@ -212,6 +214,7 @@ const PackingListScreen = ({navigation, route}) => {
         if (rawItems.length === 0) {
           Alert.alert('Info', 'Permintaan ini tidak memiliki item detail.');
           setItems([]);
+          setPermintaanKeys(new Set());
         } else {
           const newItems = rawItems.map(item => ({
             id: (item.kode || 'NO_KODE') + (item.ukuran || 'NO_SIZE'),
@@ -226,6 +229,9 @@ const PackingListScreen = ({navigation, route}) => {
           }));
 
           setItems(newItems);
+          setPermintaanKeys(
+            new Set(rawItems.map(item => `${item.kode}_${item.ukuran}`)),
+          );
           setHeader(prev => ({...prev, permintaan: nomorPermintaan}));
           Toast.show({
             type: 'success',
@@ -268,6 +274,7 @@ const PackingListScreen = ({navigation, route}) => {
       setItems([]);
       setHeader(prev => ({...prev, permintaan: ''}));
       setScannedPacks(new Set());
+      setPermintaanKeys(new Set());
       setScanMode(newMode);
     };
 
@@ -359,6 +366,11 @@ const PackingListScreen = ({navigation, route}) => {
     }
   };
 
+  // permintaanKeys kosong artinya tidak sedang dikunci ke permintaan tertentu
+  // (mode packing, atau mode barang tanpa memuat permintaan)
+  const isItemAllowed = (kode, ukuran) =>
+    permintaanKeys.size === 0 || permintaanKeys.has(`${kode}_${ukuran}`);
+
   const handleScanBarang = async scannedCode => {
     // Kalau sudah ada unit dengan serial sama di list, tolak dobel
     const alreadyScanned = items.find(i => i.unitSerial === scannedCode);
@@ -376,6 +388,16 @@ const PackingListScreen = ({navigation, route}) => {
       // 1. Coba sebagai QR unit baru (barang sudah diserialisasi)
       const res = await findUnitBySerialApi(scannedCode, userToken);
       const unit = res.data;
+
+      if (!isItemAllowed(unit.kode, unit.ukuran)) {
+        Toast.show({
+          type: 'error',
+          text1: 'Bukan Barang Permintaan',
+          text2: `${unit.nama} (${unit.ukuran}) tidak ada di daftar permintaan ini.`,
+        });
+        playSound('error');
+        return;
+      }
 
       if (header.permintaan) {
         const existingForKode = items.filter(
@@ -428,6 +450,15 @@ const PackingListScreen = ({navigation, route}) => {
       i => !i.unitSerial && i.barcode === scannedCode,
     );
     if (existingLegacy) {
+      if (!isItemAllowed(existingLegacy.kode, existingLegacy.ukuran)) {
+        Toast.show({
+          type: 'error',
+          text1: 'Bukan Barang Permintaan',
+          text2: `${existingLegacy.nama} tidak ada di daftar permintaan ini.`,
+        });
+        playSound('error');
+        return;
+      }
       const updatedItem = {
         ...existingLegacy,
         jumlah: existingLegacy.jumlah + 1,
@@ -441,6 +472,17 @@ const PackingListScreen = ({navigation, route}) => {
     try {
       const res = await findProductByBarcodeApi(scannedCode, userToken);
       const product = res.data;
+
+      if (!isItemAllowed(product.kode, product.ukuran)) {
+        Toast.show({
+          type: 'error',
+          text1: 'Bukan Barang Permintaan',
+          text2: `${product.nama} (${product.ukuran}) tidak ada di daftar permintaan ini.`,
+        });
+        playSound('error');
+        return;
+      }
+
       const newItem = {
         id: product.kode + product.ukuran + Date.now(),
         kode: product.kode,
@@ -764,6 +806,7 @@ const PackingListScreen = ({navigation, route}) => {
               permintaan: '',
             }));
             setItems([]);
+            setPermintaanKeys(new Set());
           } else {
             handleLoadRequest(item.nomor || item.mt_nomor);
           }

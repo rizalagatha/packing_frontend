@@ -21,21 +21,64 @@ import {
   Modal,
   ScrollView,
 } from 'react-native';
-import * as DB from '../services/Database';
-import {getHargaEcerAsli} from '../services/Database';
 import Icon from 'react-native-vector-icons/Feather';
 import {AuthContext} from '../context/AuthContext';
 import PaymentModal from '../components/PaymentModal';
 import StrukModal from '../components/StrukModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import SoundPlayer from 'react-native-sound-player';
-import DeviceInfo from 'react-native-device-info';
 import {useResponsive} from '../hooks/useResponsive';
-import {createBazarCustomerApi} from '../api/ApiService';
+import {getHargaEcerAsli} from '../utils/bazarPrice';
+import {
+  createBazarCustomerApi,
+  checkoutBazarApi,
+  searchBazarCatalogApi,
+  getBazarProductApi,
+  getBazarDefaultCustomerApi,
+  getBazarFilterOptionsApi,
+  getBazarProductImagesApi,
+  getBazarPromoDiscountsApi,
+  getActivePromosApi,
+} from '../api/ApiService';
 import Toast from 'react-native-toast-message';
 const RETAIL_DOMAIN = 'https://retail.kaosanofficial.com';
+import BarcodeScannerModal from '../components/BarcodeScannerModal';
 
 const formatRupiah = val => `Rp ${Number(val || 0).toLocaleString('id-ID')}`;
+
+// Mengembalikan format 62812xxxxxxx, atau null kalau bukan nomor seluler yang valid
+const normalizePhone = raw => {
+  let digits = String(raw || '').replace(/[^0-9]/g, '');
+  if (digits.startsWith('0')) {
+    digits = `62${digits.slice(1)}`;
+  } else if (digits.startsWith('8')) {
+    digits = `62${digits}`;
+  }
+  return /^628\d{8,11}$/.test(digits) ? digits : null;
+};
+
+const makeClientToken = () =>
+  `${Date.now()}${Math.floor(Math.random() * 1000)
+    .toString()
+    .padStart(3, '0')}`;
+
+const keyOf = barcode => String(barcode).toUpperCase();
+
+const unitDiscount = (harga, disc) => {
+  if (!disc) {
+    return 0;
+  }
+  const raw = disc.rp > 0 ? disc.rp : Math.round((harga * disc.persen) / 100);
+  return Math.max(0, Math.min(raw, harga));
+};
+
+// Promo hadiah: ada minimal belanja tapi tanpa potongan (mis. gantungan kunci)
+const isGiftPromo = p =>
+  p.pro_mode_barang !== 'DISCOUNT' &&
+  p.pro_jenis !== 4 &&
+  Number(p.pro_totalrp) > 0 &&
+  !(Number(p.pro_disrp) > 0) &&
+  !(Number(p.pro_dispersen) > 0);
 
 const buildCatalogImageUrl = gambarUrl => {
   if (!gambarUrl) {
@@ -69,6 +112,7 @@ const groupCatalogByKode = (items, columns) => {
       harga_spesial: item.harga_spesial,
       promo_qty: item.promo_qty,
       keterangan: item.keterangan,
+      stok: item.stok,
     });
   }
   const groups = Array.from(map.values());
@@ -99,6 +143,7 @@ const CatalogCard = React.memo(({group, onPress, cardStyle}) => {
     .filter(p => p > 0);
   const minPrice = prices.length > 0 ? Math.min(...prices) : 0;
   const maxPrice = prices.length > 0 ? Math.max(...prices) : 0;
+  const totalStok = group.sizes.reduce((sum, s) => sum + (s.stok || 0), 0);
 
   return (
     <TouchableOpacity
@@ -126,25 +171,31 @@ const CatalogCard = React.memo(({group, onPress, cardStyle}) => {
               {group.sizes.length} ukuran
             </Text>
           </View>
+          <View style={styles.catalogStokBadge}>
+            <Text style={styles.catalogStokText}>Stok {totalStok}</Text>
+          </View>
         </View>
-        <Text style={styles.catalogPrice}>
-          {minPrice === maxPrice
-            ? formatRupiah(minPrice)
-            : `${formatRupiah(minPrice)} - ${formatRupiah(maxPrice)}`}
-        </Text>
+        <View>
+          <Text style={styles.catalogPrice} numberOfLines={1}>
+            {formatRupiah(minPrice)}
+          </Text>
+          {maxPrice > minPrice && (
+            <Text style={styles.catalogPriceMax} numberOfLines={1}>
+              s/d {formatRupiah(maxPrice)}
+            </Text>
+          )}
+        </View>
       </View>
     </TouchableOpacity>
   );
 });
 
 const BazarCashierScreen = ({navigation, route}) => {
-  const {isTablet} = useResponsive();
+  const {isTablet, width, height} = useResponsive();
   const {userInfo, userToken} = useContext(AuthContext);
 
   const [cart, setCart] = useState([]);
   const [scanInput, setScanInput] = useState('');
-  const [deviceSuffix, setDeviceSuffix] = useState('');
-
   const [customer, setCustomer] = useState({kode: '-', nama: 'Memuat...'});
   const [isPaymentVisible, setIsPaymentVisible] = useState(false);
   const [isStrukVisible, setIsStrukVisible] = useState(false);
@@ -153,8 +204,10 @@ const BazarCashierScreen = ({navigation, route}) => {
   const [operator, setOperator] = useState('');
 
   const [newCustomerNama, setNewCustomerNama] = useState('');
-  const [newCustomerHp, setNewCustomerHp] = useState('');
+  const [customerHp, setCustomerHp] = useState('');
+  const [hpError, setHpError] = useState(false);
   const [isSavingCustomer, setIsSavingCustomer] = useState(false);
+  const hpInputRef = useRef(null);
 
   const [catalogQuery, setCatalogQuery] = useState('');
   const [catalogProducts, setCatalogProducts] = useState([]);
@@ -169,83 +222,201 @@ const BazarCashierScreen = ({navigation, route}) => {
   const [jenisKainList, setJenisKainList] = useState(['SEMUA']);
   const [activeJenisKain, setActiveJenisKain] = useState('SEMUA');
 
-  const scanInputRef = useRef(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const attemptRef = useRef({signature: '', token: ''});
+
+  const [discountMap, setDiscountMap] = useState({});
+  const [promoError, setPromoError] = useState(null);
+  const [promoRetry, setPromoRetry] = useState(0);
+  const [giftPromos, setGiftPromos] = useState([]);
+  const resolvedRef = useRef(new Set());
+
+  const cartBarcodes = useMemo(
+    () => Array.from(new Set(cart.map(item => keyOf(item.barcode)))).sort(),
+    [cart],
+  );
 
   useEffect(() => {
-    const initDevice = async () => {
-      const deviceId = await DeviceInfo.getUniqueId();
-      setDeviceSuffix(deviceId.substring(0, 5).toLowerCase());
+    const pending = cartBarcodes.filter(b => !resolvedRef.current.has(b));
+    if (pending.length === 0) {
+      return undefined;
+    }
+    let active = true;
+    const resolvePromo = async () => {
+      try {
+        const res = await getBazarPromoDiscountsApi(pending, userToken);
+        if (!active) {
+          return;
+        }
+        const found = res.data.data || {};
+        const fresh = {};
+        pending.forEach(b => {
+          resolvedRef.current.add(b);
+          fresh[b] = found[b] || {persen: 0, rp: 0};
+        });
+        setDiscountMap(prev => ({...prev, ...fresh}));
+        setPromoError(null);
+      } catch (error) {
+        console.log('Gagal load promo diskon:', {
+          status: error.response?.status,
+          data: error.response?.data,
+          message: error.message,
+        });
+        if (active) {
+          setPromoError(
+            error.response
+              ? `kode ${error.response.status}`
+              : error.message || 'tidak diketahui',
+          );
+        }
+      }
     };
-    initDevice();
-  }, []);
+    resolvePromo();
+    return () => {
+      active = false;
+    };
+  }, [cartBarcodes, userToken, promoRetry]);
+
+  useEffect(() => {
+    setCart(prev => {
+      let changed = false;
+      const next = prev.map(item => {
+        const disc = discountMap[keyOf(item.barcode)];
+        const diskonRp = unitDiscount(item.harga, disc);
+        if ((item.diskonRp || 0) !== diskonRp) {
+          changed = true;
+          return {...item, diskonRp, diskonPersen: disc ? disc.persen : 0};
+        }
+        return item;
+      });
+      return changed ? next : prev;
+    });
+  }, [discountMap, cartBarcodes]);
+
+  useEffect(() => {
+    const loadGiftPromos = async () => {
+      const now = new Date();
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+        2,
+        '0',
+      )}-${String(now.getDate()).padStart(2, '0')}`;
+      try {
+        const res = await getActivePromosApi({tanggal: today}, userToken);
+        setGiftPromos(
+          (res.data.data || [])
+            .filter(isGiftPromo)
+            .map(p => ({...p, pro_judul: String(p.pro_judul || '').trim()})),
+        );
+      } catch (error) {
+        console.log('Gagal load promo hadiah:', error);
+      }
+    };
+    loadGiftPromos();
+  }, [userToken]);
+
+  const scanInputRef = useRef(null);
+  const catalogReqRef = useRef(0);
+
+  const [modalImages, setModalImages] = useState([]);
+  const [imageIndex, setImageIndex] = useState(0);
+  const [imageBoxWidth, setImageBoxWidth] = useState(0);
+  const activeKodeRef = useRef('');
+  const imageListRef = useRef(null);
+  const [isViewerVisible, setIsViewerVisible] = useState(false);
+  const [viewerIndex, setViewerIndex] = useState(0);
+  const [isCameraVisible, setIsCameraVisible] = useState(false);
+  const [scanStatus, setScanStatus] = useState(null);
 
   // --- SET DEFAULT CUSTOMER SESUAI CABANG ---
   useEffect(() => {
     const setDefaultCustomer = async () => {
-      if (userInfo?.cabang) {
-        const defaultCus = await DB.getDefaultCustomerByCabang(userInfo.cabang);
-        if (defaultCus) {
-          setCustomer(defaultCus);
-        } else {
-          setCustomer({
-            kode: `${userInfo.cabang}00000`,
-            nama: `BAZAR ${userInfo.nama_cabang || userInfo.cabang}`,
-          });
-        }
+      if (!userInfo?.cabang) {
+        return;
       }
+      try {
+        const res = await getBazarDefaultCustomerApi(userToken);
+        if (res.data.data) {
+          setCustomer(res.data.data);
+          return;
+        }
+      } catch (error) {
+        console.log('Gagal load customer default:', error);
+      }
+      setCustomer({
+        kode: `${userInfo.cabang}00000`,
+        nama: `BAZAR ${userInfo.nama_cabang || userInfo.cabang}`,
+      });
     };
     setDefaultCustomer();
-  }, [userInfo]);
+  }, [userInfo, userToken]);
 
   useEffect(() => {
     const loadJenisKain = async () => {
       try {
-        const kains = await DB.getBazarJenisKain();
-        setJenisKainList(['SEMUA', ...kains]);
+        const res = await getBazarFilterOptionsApi(userToken, {onlyStock: 1});
+        setJenisKainList(['SEMUA', ...(res.data.data.jenisKain || [])]);
       } catch (error) {
         console.log('Gagal load jenis kain:', error);
       }
     };
     loadJenisKain();
-  }, []);
+  }, [userToken]);
 
   // --- KATALOG: FETCH DENGAN DEBOUNCE ---
   const fetchCatalog = useCallback(async () => {
+    catalogReqRef.current += 1;
+    const reqId = catalogReqRef.current;
     setIsCatalogLoading(true);
     try {
-      const data = await DB.searchBazarProductsOptimized(
-        catalogQuery,
-        'SEMUA',
-        'SEMUA',
-        0,
-        CATALOG_PAGE_SIZE,
-        activeJenisKain,
+      const res = await searchBazarCatalogApi(
+        {
+          q: catalogQuery,
+          jenisKain: activeJenisKain,
+          onlyStock: 1,
+          offset: 0,
+          limit: CATALOG_PAGE_SIZE,
+        },
+        userToken,
       );
-      setCatalogProducts(data || []);
-      setCatalogHasMore((data || []).length === CATALOG_PAGE_SIZE);
+      if (reqId !== catalogReqRef.current) {
+        return;
+      }
+      const data = res.data.data || [];
+      setCatalogProducts(data);
+      setCatalogHasMore(data.length === CATALOG_PAGE_SIZE);
     } catch (error) {
       console.log('Gagal load katalog:', error);
     } finally {
-      setIsCatalogLoading(false);
+      if (reqId === catalogReqRef.current) {
+        setIsCatalogLoading(false);
+      }
     }
-  }, [catalogQuery, activeJenisKain]);
+  }, [catalogQuery, activeJenisKain, userToken]);
 
   const loadMoreCatalog = useCallback(async () => {
     if (isCatalogLoadingMore || isCatalogLoading || !catalogHasMore) {
       return;
     }
+    const reqId = catalogReqRef.current;
     setIsCatalogLoadingMore(true);
     try {
-      const data = await DB.searchBazarProductsOptimized(
-        catalogQuery,
-        'SEMUA',
-        'SEMUA',
-        catalogProducts.length,
-        CATALOG_PAGE_SIZE,
-        activeJenisKain,
+      const res = await searchBazarCatalogApi(
+        {
+          q: catalogQuery,
+          jenisKain: activeJenisKain,
+          onlyStock: 1,
+          offset: catalogProducts.length,
+          limit: CATALOG_PAGE_SIZE,
+        },
+        userToken,
       );
-      setCatalogProducts(prev => [...prev, ...(data || [])]);
-      setCatalogHasMore((data || []).length === CATALOG_PAGE_SIZE);
+      if (reqId !== catalogReqRef.current) {
+        return;
+      }
+      const data = res.data.data || [];
+      setCatalogProducts(prev => [...prev, ...data]);
+      setCatalogHasMore(data.length === CATALOG_PAGE_SIZE);
     } catch (error) {
       console.log('Gagal load more katalog:', error);
     } finally {
@@ -258,6 +429,7 @@ const BazarCashierScreen = ({navigation, route}) => {
     isCatalogLoadingMore,
     isCatalogLoading,
     catalogHasMore,
+    userToken,
   ]);
 
   useEffect(() => {
@@ -267,25 +439,14 @@ const BazarCashierScreen = ({navigation, route}) => {
     return () => clearTimeout(timer);
   }, [fetchCatalog]);
 
-  const playSound = useCallback(
-    type => {
-      try {
-        if (type === 'success') {
-          const customSound = `beep_success_${deviceSuffix}`;
-          try {
-            SoundPlayer.playSoundFile(customSound, 'mp3');
-          } catch (innerError) {
-            SoundPlayer.playSoundFile('beep_success', 'mp3');
-          }
-        } else {
-          SoundPlayer.playSoundFile('beep_error', 'mp3');
-        }
-      } catch (e) {
-        console.log('Tidak bisa memutar suara', e);
-      }
-    },
-    [deviceSuffix],
-  );
+  const playSound = useCallback(type => {
+    try {
+      const soundName = type === 'success' ? 'beep_success' : 'beep_error';
+      SoundPlayer.playSoundFile(soundName, 'mp3');
+    } catch (e) {
+      console.log('Tidak bisa memutar suara', e);
+    }
+  }, []);
 
   const refreshCartPrices = useCallback(currentCart => currentCart, []);
 
@@ -344,10 +505,57 @@ const BazarCashierScreen = ({navigation, route}) => {
     [processAddToCart, playSound],
   );
 
-  const handleOpenSizePicker = useCallback(group => {
-    setActiveGroup(group);
-    setSizeModalVisible(true);
-  }, []);
+  const handleOpenSizePicker = useCallback(
+    async group => {
+      activeKodeRef.current = group.kode;
+      setActiveGroup(group);
+      setImageIndex(0);
+      const firstImage = buildCatalogImageUrl(group.gambar_url);
+      setModalImages(firstImage ? [firstImage] : []);
+      setSizeModalVisible(true);
+
+      try {
+        const res = await getBazarProductImagesApi(group.kode, userToken);
+        if (activeKodeRef.current !== group.kode) {
+          return;
+        }
+        const urls = (res.data.data || [])
+          .map(url => buildCatalogImageUrl(url))
+          .filter(Boolean);
+        if (urls.length > 0) {
+          setModalImages(urls);
+        }
+      } catch (error) {
+        console.log('Gagal load gambar produk:', error);
+      }
+    },
+    [userToken],
+  );
+
+  const goToImage = useCallback(
+    index => {
+      if (index < 0 || index >= modalImages.length) {
+        return;
+      }
+      imageListRef.current?.scrollToIndex({index, animated: true});
+      setImageIndex(index);
+    },
+    [modalImages.length],
+  );
+
+  const openViewer = () => {
+    if (modalImages.length === 0) {
+      return;
+    }
+    setViewerIndex(imageIndex);
+    setIsViewerVisible(true);
+  };
+
+  const closeViewer = () => {
+    setIsViewerVisible(false);
+    setImageIndex(viewerIndex);
+    imageListRef.current?.scrollToIndex({index: viewerIndex, animated: false});
+  };
 
   const handleSelectSize = useCallback(
     sizeItem => {
@@ -363,6 +571,7 @@ const BazarCashierScreen = ({navigation, route}) => {
         harga_spesial: sizeItem.harga_spesial,
         promo_qty: sizeItem.promo_qty,
         keterangan: sizeItem.keterangan,
+        stok: sizeItem.stok,
       };
       setSizeModalVisible(false);
       handleAddFromCatalog(product);
@@ -388,9 +597,16 @@ const BazarCashierScreen = ({navigation, route}) => {
   }, [route.params?.selectedProduct, navigation, playSound, processAddToCart]);
 
   const totalBelanja = cart.reduce(
-    (sum, item) => sum + item.harga * item.qty,
+    (sum, item) => sum + (item.harga - (item.diskonRp || 0)) * item.qty,
     0,
   );
+
+  const reachedGifts = giftPromos.filter(
+    p => totalBelanja >= Number(p.pro_totalrp),
+  );
+  const nextGift = giftPromos
+    .filter(p => totalBelanja > 0 && totalBelanja < Number(p.pro_totalrp))
+    .sort((a, b) => Number(a.pro_totalrp) - Number(b.pro_totalrp))[0];
 
   useEffect(() => {
     const loadOperator = async () => {
@@ -409,77 +625,139 @@ const BazarCashierScreen = ({navigation, route}) => {
     await AsyncStorage.setItem('@bazar_operator', text);
   };
 
+  const addByBarcode = useCallback(
+    async (rawInput, fromCamera = false) => {
+      let qty = 1;
+      let barcode = String(rawInput || '')
+        .trim()
+        .toUpperCase();
+
+      if (barcode.includes('*')) {
+        const parts = barcode.split('*');
+        qty = parseFloat(parts[0]) || 1;
+        barcode = parts[1];
+      }
+      if (!barcode) {
+        return;
+      }
+
+      try {
+        const res = await getBazarProductApi(barcode, userToken);
+        const product = res.data.data;
+
+        if (product.harga_jual <= 1 && product.promo_qty <= 1) {
+          Alert.prompt(
+            'Harga Manual',
+            `Masukkan harga untuk ${product.nama}:`,
+            val => {
+              const finalPrice = parseFloat(val) || 1;
+              processAddToCart(product, qty, finalPrice);
+              playSound('success');
+              Vibration.vibrate(100);
+            },
+            'plain-text',
+            '',
+            'number-pad',
+          );
+        } else {
+          processAddToCart(product, qty);
+          playSound('success');
+          Vibration.vibrate(100);
+        }
+
+        if (fromCamera) {
+          setScanStatus({
+            ok: true,
+            text: `${product.nama} (${product.ukuran})`,
+          });
+        }
+      } catch (error) {
+        playSound('error');
+        Vibration.vibrate([0, 500]);
+        const notFound = error.response?.status === 404;
+        const message = notFound
+          ? 'Barang tidak ditemukan'
+          : 'Tidak bisa menghubungi server. Coba scan ulang.';
+        if (fromCamera) {
+          setScanStatus({ok: false, text: message});
+        } else {
+          Alert.alert(notFound ? 'Gagal' : 'Koneksi Bermasalah', message);
+        }
+      }
+    },
+    [userToken, processAddToCart, playSound],
+  );
+
   const handleScan = async () => {
     if (!scanInput) {
       return;
     }
-    let qty = 1;
-    let barcode = scanInput.trim().toUpperCase();
-
-    if (barcode.includes('*')) {
-      const parts = barcode.split('*');
-      qty = parseFloat(parts[0]) || 1;
-      barcode = parts[1];
-    }
-
-    const product = await DB.getBarangBazarByBarcode(barcode);
-    if (product) {
-      if (product.harga_jual <= 1 && product.promo_qty <= 1) {
-        Alert.prompt(
-          'Harga Manual',
-          `Masukkan harga untuk ${product.nama}:`,
-          val => {
-            const finalPrice = parseFloat(val) || 1;
-            processAddToCart(product, qty, finalPrice);
-            playSound('success');
-            Vibration.vibrate(100);
-          },
-          'plain-text',
-          '',
-          'number-pad',
-        );
-      } else {
-        processAddToCart(product, qty);
-        playSound('success');
-        Vibration.vibrate(100);
-      }
-    } else {
-      playSound('error');
-      Vibration.vibrate([0, 500]);
-      Alert.alert('Gagal', 'Barang tidak ditemukan');
-    }
+    const rawInput = scanInput;
     setScanInput('');
+    await addByBarcode(rawInput);
     setTimeout(() => scanInputRef.current?.focus(), 100);
   };
 
-  const handleSubmitNewCustomer = async () => {
-    if (!newCustomerNama.trim()) {
-      return Alert.alert('Perhatian', 'Nama pelanggan wajib diisi.');
-    }
+  const handleCameraScanned = useCallback(
+    code => addByBarcode(code, true),
+    [addByBarcode],
+  );
+
+  const openCamera = () => {
+    setScanStatus(null);
+    setIsCameraVisible(true);
+  };
+
+  const closeCamera = () => {
+    setIsCameraVisible(false);
+    setTimeout(() => scanInputRef.current?.focus(), 100);
+  };
+
+  const saveNewCustomer = async () => {
     setIsSavingCustomer(true);
     try {
       const response = await createBazarCustomerApi(
         newCustomerNama.trim(),
-        newCustomerHp.trim(),
+        customerHp.trim(),
         userInfo.cabang,
         userToken,
       );
       const newCustomer = response.data.data;
       setCustomer({kode: newCustomer.cus_kode, nama: newCustomer.cus_nama});
       setNewCustomerNama('');
-      setNewCustomerHp('');
-      Toast.show({
-        type: 'success',
-        text1: 'Berhasil',
-        text2: 'Pelanggan baru tersimpan dan langsung dipilih.',
-      });
+      return true;
     } catch (error) {
       Alert.alert(
         'Gagal',
         error.response?.data?.message || 'Gagal menyimpan pelanggan.',
       );
+      return false;
     } finally {
       setIsSavingCustomer(false);
+    }
+  };
+
+  const handleSubmitNewCustomer = async () => {
+    if (!newCustomerNama.trim()) {
+      return Alert.alert(
+        'Perhatian',
+        'Isi nama untuk menyimpannya sebagai pelanggan baru. Kalau tidak perlu, cukup isi No. HP lalu lanjut pembayaran.',
+      );
+    }
+    if (!normalizePhone(customerHp)) {
+      setHpError(true);
+      return Alert.alert(
+        'Perhatian',
+        'No. HP tidak valid. Contoh yang benar: 0812xxxxxxx.',
+      );
+    }
+    const saved = await saveNewCustomer();
+    if (saved) {
+      Toast.show({
+        type: 'success',
+        text1: 'Berhasil',
+        text2: 'Pelanggan baru tersimpan dan langsung dipilih.',
+      });
     }
   };
 
@@ -503,7 +781,11 @@ const BazarCashierScreen = ({navigation, route}) => {
     setCart(cart.filter(it => it.barcode !== barcode));
 
   const resetCashier = () => {
+    setCustomerHp('');
+    setNewCustomerNama('');
+    setHpError(false);
     setCart([]);
+    fetchCatalog();
     const defaultKode = `${userInfo?.cabang || ''}00000`;
     let defaultNama = `BAZAR ${
       userInfo?.nama_cabang || userInfo?.cabang || ''
@@ -519,20 +801,28 @@ const BazarCashierScreen = ({navigation, route}) => {
   };
 
   const handleFinishPayment = async paymentData => {
+    if (isSubmitting) {
+      return;
+    }
     if (!operator.trim()) {
       return Alert.alert('Perhatian', 'Nama/ID Operator harus diisi!');
     }
     const kodeKasir = userInfo?.user_kodekasir || '000';
 
-    try {
-      const receiptNo = await DB.getNextBazarReceiptNumber(
-        userInfo.cabang,
-        kodeKasir,
-      );
+    const signature = JSON.stringify([
+      customer.kode,
+      paymentData.metode,
+      paymentData.bayar,
+      paymentData.bank_card,
+      cart.map(i => [i.barcode, i.qty, i.harga, i.diskonRp || 0]),
+    ]);
+    if (attemptRef.current.signature !== signature) {
+      attemptRef.current = {signature, token: makeClientToken()};
+    }
 
+    setIsSubmitting(true);
+    try {
       const header = {
-        so_nomor: receiptNo,
-        so_tanggal: new Date().toISOString(),
         so_customer: customer.kode,
         cus_nama: customer.nama,
         so_total: totalBelanja,
@@ -545,18 +835,61 @@ const BazarCashierScreen = ({navigation, route}) => {
         so_bank_card: paymentData.bank_card,
         so_bank_name: paymentData.bank_name,
         so_user_kasir: kodeKasir,
+        so_hp: normalizePhone(customerHp) || '',
         so_user_nama: operator.trim(),
       };
 
-      await DB.saveBazarTransaction(header, cart);
-      setLastTransactionData({header, details: cart});
+      const response = await checkoutBazarApi(
+        {
+          clientToken: attemptRef.current.token,
+          kodeKasir,
+          cabang: userInfo.cabang,
+          header,
+          details: cart.map(item => ({
+            barcode: item.barcode,
+            ukuran: item.ukuran || '',
+            qty: item.qty,
+            harga: item.harga,
+            diskonRp: item.diskonRp || 0,
+          })),
+        },
+        userToken,
+      );
+
+      const {nomor, tanggal} = response.data.data;
+      const savedHeader = {...header, so_nomor: nomor, so_tanggal: tanggal};
+
+      attemptRef.current = {signature: '', token: ''};
+      setLastTransactionData({
+        header: savedHeader,
+        details: cart.map(item => ({
+          ...item,
+          diskon: item.diskonRp || 0,
+        })),
+      });
       setIsPaymentVisible(false);
       setIsCartModalVisible(false);
       setIsStrukVisible(true);
       Vibration.vibrate(200);
     } catch (error) {
-      console.error(error);
-      Alert.alert('Eror', 'Gagal menyimpan transaksi.');
+      if (error.response?.status === 409) {
+        resolvedRef.current.clear();
+        setPromoRetry(n => n + 1);
+        setIsPaymentVisible(false);
+        Alert.alert(
+          'Promo Berubah',
+          error.response.data?.message ||
+            'Promo berubah. Cek total keranjang lalu ulangi pembayaran.',
+        );
+        return;
+      }
+      Alert.alert(
+        'Transaksi Belum Tersimpan',
+        error.response?.data?.message ||
+          'Koneksi bermasalah. Tekan Konfirmasi Pembayaran lagi untuk mencoba ulang (nota tidak akan tercatat dobel).',
+      );
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -564,12 +897,14 @@ const BazarCashierScreen = ({navigation, route}) => {
     (sum, item) => sum + getHargaEcerAsli(item) * item.qty,
     0,
   );
-  const grandTotal = cart.reduce((sum, item) => sum + item.harga * item.qty, 0);
+  const grandTotal = totalBelanja;
   const totalHemat = subTotalEcer - grandTotal;
 
   // --- ITEM KERANJANG (panel kanan / modal) ---
   const renderCartItem = ({item}) => {
     const hargaEcer = getHargaEcerAsli(item);
+    const diskon = item.diskonRp || 0;
+    const netto = item.harga - diskon;
     return (
       <View style={styles.cartItem}>
         <View style={styles.leftInfo}>
@@ -582,6 +917,15 @@ const BazarCashierScreen = ({navigation, route}) => {
             </View>
           </View>
           <Text style={styles.itemSub}>Ecer: {formatRupiah(hargaEcer)}</Text>
+          {diskon > 0 && (
+            <Text style={styles.itemPromo}>
+              Promo{' '}
+              {item.diskonPersen > 0
+                ? `${item.diskonPersen}%`
+                : formatRupiah(diskon)}
+              : {formatRupiah(netto)}/pcs
+            </Text>
+          )}
         </View>
 
         <View style={styles.rightSection}>
@@ -591,9 +935,7 @@ const BazarCashierScreen = ({navigation, route}) => {
             <Icon name="trash-2" size={14} color="#FF5252" />
           </TouchableOpacity>
 
-          <Text style={styles.itemTotal}>
-            {formatRupiah(item.qty * hargaEcer)}
-          </Text>
+          <Text style={styles.itemTotal}>{formatRupiah(item.qty * netto)}</Text>
 
           <View style={styles.qtyContainer}>
             <TouchableOpacity
@@ -640,27 +982,40 @@ const BazarCashierScreen = ({navigation, route}) => {
           styles.newCustomerRowWrapper,
           isTablet && styles.newCustomerRowWrapperTablet,
         ]}>
-        <View style={[styles.flex1, isTablet && styles.marginRight8]}>
+        <View
+          style={[
+            isTablet ? styles.flex1 : styles.fullWidth,
+            isTablet && styles.marginRight8,
+          ]}>
           <TextInput
             style={styles.inputCompact}
-            placeholder="Nama pelanggan baru..."
+            placeholder="Nama pelanggan (opsional)"
             value={newCustomerNama}
             onChangeText={setNewCustomerNama}
           />
         </View>
-        <View style={[styles.flex1, isTablet && styles.marginRight8]}>
+        <View
+          style={[
+            isTablet ? styles.flex1 : styles.fullWidth,
+            isTablet && styles.marginRight8,
+          ]}>
           <TextInput
-            style={styles.inputCompact}
-            placeholder="No. HP (opsional)"
-            value={newCustomerHp}
-            onChangeText={setNewCustomerHp}
+            ref={hpInputRef}
+            style={[styles.inputCompact, hpError && styles.inputCompactError]}
+            placeholder="No. HP pelanggan (wajib)"
+            value={customerHp}
+            onChangeText={text => {
+              setCustomerHp(text);
+              setHpError(false);
+            }}
             keyboardType="phone-pad"
           />
         </View>
         <TouchableOpacity
           style={[
             styles.btnSaveNewCustomerCompact,
-            isSavingCustomer && styles.btnDisabled,
+            !isTablet && styles.btnSaveNewCustomerFull,
+            (isSavingCustomer || !newCustomerNama.trim()) && styles.btnDisabled,
           ]}
           onPress={handleSubmitNewCustomer}
           disabled={isSavingCustomer}>
@@ -696,6 +1051,11 @@ const BazarCashierScreen = ({navigation, route}) => {
               style={styles.btnScanCompact}
               onPress={handleScan}>
               <Icon name="maximize" size={16} color="#fff" />
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.btnCameraCompact}
+              onPress={openCamera}>
+              <Icon name="camera" size={16} color="#fff" />
             </TouchableOpacity>
           </View>
         </View>
@@ -789,10 +1149,70 @@ const BazarCashierScreen = ({navigation, route}) => {
     </View>
   );
 
+  const handleProceedToPayment = async () => {
+    if (cart.length === 0 || isSavingCustomer) {
+      return;
+    }
+    if (!normalizePhone(customerHp)) {
+      setHpError(true);
+      setIsCartModalVisible(false);
+      Alert.alert(
+        'No. HP Wajib Diisi',
+        'Isi nomor HP pelanggan yang valid (contoh 0812xxxxxxx) sebelum pembayaran, supaya struk bisa dikirim ke WhatsApp.',
+        [
+          {
+            text: 'OK',
+            onPress: () => setTimeout(() => hpInputRef.current?.focus(), 200),
+          },
+        ],
+      );
+      return;
+    }
+
+    // Nama sudah diketik tapi belum disimpan: simpan dulu agar tidak hilang
+    if (newCustomerNama.trim()) {
+      const saved = await saveNewCustomer();
+      if (!saved) {
+        return;
+      }
+    }
+
+    const openPayment = () => {
+      setIsCartModalVisible(false);
+      setIsPaymentVisible(true);
+    };
+
+    if (reachedGifts.length > 0) {
+      Alert.alert(
+        'Pengingat Hadiah',
+        `${reachedGifts
+          .map(p => `• ${p.pro_judul}`)
+          .join('\n')}\n\nSerahkan ke pelanggan sebelum transaksi selesai.`,
+        [
+          {text: 'Batal', style: 'cancel'},
+          {text: 'Lanjut Bayar', onPress: openPayment},
+        ],
+      );
+      return;
+    }
+    openPayment();
+  };
+
   // --- KERANJANG (panel tablet / isi modal HP) ---
   const cartPane = (
     <View style={styles.cartPane}>
       <Text style={styles.cartPaneTitle}>Keranjang ({cart.length})</Text>
+      {promoError && (
+        <TouchableOpacity
+          style={styles.promoWarn}
+          onPress={() => setPromoRetry(n => n + 1)}>
+          <Icon name="alert-triangle" size={14} color="#E65100" />
+          <Text style={styles.promoWarnText}>
+            Promo gagal dimuat ({promoError}), diskon belum diterapkan. Ketuk
+            untuk muat ulang.
+          </Text>
+        </TouchableOpacity>
+      )}
       <FlatList
         data={cart}
         keyExtractor={(item, index) => `${item.barcode}-${index}`}
@@ -807,6 +1227,18 @@ const BazarCashierScreen = ({navigation, route}) => {
       />
 
       <View style={styles.cartFooter}>
+        {reachedGifts.map(p => (
+          <View key={p.pro_nomor} style={styles.giftBanner}>
+            <Icon name="gift" size={14} color="#E65100" />
+            <Text style={styles.giftText}>{p.pro_judul}</Text>
+          </View>
+        ))}
+        {nextGift && (
+          <Text style={styles.giftHint}>
+            Belanja {formatRupiah(Number(nextGift.pro_totalrp) - totalBelanja)}{' '}
+            lagi: {nextGift.pro_judul}
+          </Text>
+        )}
         {totalHemat > 0 && (
           <View style={styles.hematBadge}>
             <Text style={styles.hematText}>
@@ -819,13 +1251,7 @@ const BazarCashierScreen = ({navigation, route}) => {
 
         <TouchableOpacity
           style={[styles.btnPay, cart.length === 0 && styles.btnDisabled]}
-          onPress={() => {
-            if (cart.length === 0) {
-              return;
-            }
-            setIsCartModalVisible(false);
-            setIsPaymentVisible(true);
-          }}
+          onPress={handleProceedToPayment}
           disabled={cart.length === 0}>
           <Text style={styles.btnPayText}>LANJUT PEMBAYARAN</Text>
           <Icon name="arrow-right" size={18} color="#fff" />
@@ -833,6 +1259,11 @@ const BazarCashierScreen = ({navigation, route}) => {
       </View>
     </View>
   );
+
+  const imageBoxHeight = Math.round(height * (isTablet ? 0.5 : 0.42));
+  const imageBoxStyle = {height: imageBoxHeight};
+  const slideImageStyle = {width: imageBoxWidth, height: imageBoxHeight};
+  const viewerSlideStyle = {width, height};
 
   return (
     <SafeAreaView style={styles.container}>
@@ -888,7 +1319,11 @@ const BazarCashierScreen = ({navigation, route}) => {
         transparent={true}
         onRequestClose={() => setSizeModalVisible(false)}>
         <View style={styles.sizeModalOverlay}>
-          <View style={styles.sizeModalContent}>
+          <View
+            style={[
+              styles.sizeModalContent,
+              isTablet && styles.sizeModalContentTablet,
+            ]}>
             <View style={styles.sizeModalHeader}>
               <Text style={styles.sizeModalTitle} numberOfLines={2}>
                 {activeGroup?.nama}
@@ -898,25 +1333,162 @@ const BazarCashierScreen = ({navigation, route}) => {
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.sizeModalLabel}>Pilih Ukuran</Text>
-            <View style={styles.sizeModalGrid}>
-              {activeGroup?.sizes.map(s => {
-                const price =
-                  s.harga_spesial > 0 ? s.harga_spesial : s.harga_jual;
-                return (
-                  <TouchableOpacity
-                    key={s.barcode}
-                    style={styles.sizeModalBtn}
-                    onPress={() => handleSelectSize(s)}>
-                    <Text style={styles.sizeModalBtnText}>{s.ukuran}</Text>
-                    <Text style={styles.sizeModalBtnPrice}>
-                      {formatRupiah(price)}
+            <View
+              style={[styles.sizeModalImageBox, imageBoxStyle]}
+              onLayout={e => setImageBoxWidth(e.nativeEvent.layout.width)}>
+              {modalImages.length > 0 && imageBoxWidth > 0 ? (
+                <FlatList
+                  ref={imageListRef}
+                  scrollEnabled={modalImages.length > 1}
+                  nestedScrollEnabled={true}
+                  data={modalImages}
+                  horizontal
+                  pagingEnabled
+                  showsHorizontalScrollIndicator={false}
+                  style={styles.sizeModalImageList}
+                  keyExtractor={(url, idx) => `${idx}-${url}`}
+                  getItemLayout={(_, index) => ({
+                    length: imageBoxWidth,
+                    offset: imageBoxWidth * index,
+                    index,
+                  })}
+                  onMomentumScrollEnd={e =>
+                    setImageIndex(
+                      Math.round(e.nativeEvent.contentOffset.x / imageBoxWidth),
+                    )
+                  }
+                  renderItem={({item}) => (
+                    <TouchableOpacity activeOpacity={1} onPress={openViewer}>
+                      <Image
+                        source={{uri: item}}
+                        style={slideImageStyle}
+                        resizeMode="contain"
+                      />
+                    </TouchableOpacity>
+                  )}
+                />
+              ) : (
+                <Icon name="image" size={48} color="#D0D0D0" />
+              )}
+              {modalImages.length > 1 && (
+                <>
+                  {imageIndex > 0 && (
+                    <TouchableOpacity
+                      style={[styles.sizeModalArrow, styles.sizeModalArrowLeft]}
+                      onPress={() => goToImage(imageIndex - 1)}>
+                      <Icon name="chevron-left" size={22} color="#fff" />
+                    </TouchableOpacity>
+                  )}
+                  {imageIndex < modalImages.length - 1 && (
+                    <TouchableOpacity
+                      style={[
+                        styles.sizeModalArrow,
+                        styles.sizeModalArrowRight,
+                      ]}
+                      onPress={() => goToImage(imageIndex + 1)}>
+                      <Icon name="chevron-right" size={22} color="#fff" />
+                    </TouchableOpacity>
+                  )}
+                  <View style={styles.sizeModalCounter}>
+                    <Text style={styles.sizeModalCounterText}>
+                      {imageIndex + 1}/{modalImages.length}
                     </Text>
-                  </TouchableOpacity>
-                );
-              })}
+                  </View>
+                  <View style={styles.sizeModalDots}>
+                    {modalImages.map((url, idx) => (
+                      <View
+                        key={`${idx}-${url}`}
+                        style={[
+                          styles.sizeModalDot,
+                          idx === imageIndex && styles.sizeModalDotActive,
+                        ]}
+                      />
+                    ))}
+                  </View>
+                </>
+              )}
             </View>
+
+            <Text style={styles.sizeModalLabel}>Pilih Ukuran</Text>
+            <ScrollView showsVerticalScrollIndicator={false}>
+              <View style={styles.sizeModalGrid}>
+                {activeGroup?.sizes.map(s => {
+                  const price =
+                    s.harga_spesial > 0 ? s.harga_spesial : s.harga_jual;
+                  return (
+                    <TouchableOpacity
+                      key={s.barcode}
+                      style={styles.sizeModalBtn}
+                      onPress={() => handleSelectSize(s)}>
+                      <Text style={styles.sizeModalBtnText}>{s.ukuran}</Text>
+                      <Text style={styles.sizeModalBtnPrice}>
+                        {formatRupiah(price)}
+                      </Text>
+                      <Text style={styles.sizeModalBtnStok}>
+                        Stok: {s.stok}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </ScrollView>
           </View>
+
+          <Modal
+            visible={isViewerVisible}
+            animationType="fade"
+            statusBarTranslucent={true}
+            onRequestClose={closeViewer}>
+            <View style={styles.viewerContainer}>
+              <FlatList
+                data={modalImages}
+                horizontal
+                pagingEnabled
+                initialScrollIndex={viewerIndex}
+                showsHorizontalScrollIndicator={false}
+                keyExtractor={(url, idx) => `v-${idx}-${url}`}
+                getItemLayout={(_, index) => ({
+                  length: width,
+                  offset: width * index,
+                  index,
+                })}
+                onMomentumScrollEnd={e =>
+                  setViewerIndex(
+                    Math.round(e.nativeEvent.contentOffset.x / width),
+                  )
+                }
+                renderItem={({item}) => (
+                  <ScrollView
+                    style={viewerSlideStyle}
+                    maximumZoomScale={3}
+                    minimumZoomScale={1}
+                    centerContent={true}
+                    showsHorizontalScrollIndicator={false}
+                    showsVerticalScrollIndicator={false}>
+                    <Image
+                      source={{uri: item}}
+                      style={viewerSlideStyle}
+                      resizeMode="contain"
+                    />
+                  </ScrollView>
+                )}
+              />
+
+              <TouchableOpacity
+                style={styles.viewerClose}
+                onPress={closeViewer}>
+                <Icon name="x" size={24} color="#fff" />
+              </TouchableOpacity>
+
+              {modalImages.length > 1 && (
+                <View style={styles.viewerCounter}>
+                  <Text style={styles.viewerCounterText}>
+                    {viewerIndex + 1}/{modalImages.length}
+                  </Text>
+                </View>
+              )}
+            </View>
+          </Modal>
         </View>
       </Modal>
 
@@ -925,14 +1497,24 @@ const BazarCashierScreen = ({navigation, route}) => {
         total={totalBelanja}
         onClose={() => setIsPaymentVisible(false)}
         onFinish={handleFinishPayment}
+        isSubmitting={isSubmitting}
       />
 
       <StrukModal
         visible={isStrukVisible}
         data={lastTransactionData}
         isBazar={true}
+        defaultHp={normalizePhone(customerHp)?.slice(2) || ''}
         onClose={resetCashier}
         onSendWa={hp => console.log(hp)}
+      />
+
+      <BarcodeScannerModal
+        visible={isCameraVisible}
+        onClose={closeCamera}
+        onScanned={handleCameraScanned}
+        status={scanStatus}
+        cartCount={cart.length}
       />
     </SafeAreaView>
   );
@@ -1084,7 +1666,25 @@ const styles = StyleSheet.create({
     marginBottom: 6,
     minHeight: 34,
   },
-  catalogSizeRow: {flexDirection: 'row', marginBottom: 6},
+  catalogSizeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 6,
+  },
+  catalogStokBadge: {
+    backgroundColor: '#E8F5E9',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  catalogStokText: {fontSize: 11, fontWeight: 'bold', color: '#2E7D32'},
+  sizeModalBtnStok: {
+    fontSize: 10,
+    color: '#2E7D32',
+    marginTop: 2,
+    fontWeight: 'bold',
+  },
   catalogSizeBadge: {
     backgroundColor: '#F0F0F0',
     paddingHorizontal: 8,
@@ -1137,15 +1737,42 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 24,
+    padding: 12,
   },
   sizeModalContent: {
     backgroundColor: '#fff',
     borderRadius: 16,
     padding: 16,
     width: '100%',
-    maxWidth: 400,
+    maxWidth: 480,
+    maxHeight: '94%',
   },
+  sizeModalContentTablet: {maxWidth: 760},
+  sizeModalImageBox: {
+    width: '100%',
+    backgroundColor: '#FAFAFA',
+    borderRadius: 12,
+    marginBottom: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
+  sizeModalImageList: {width: '100%'},
+  sizeModalDots: {
+    position: 'absolute',
+    bottom: 8,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    gap: 6,
+  },
+  sizeModalDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: 'rgba(0,0,0,0.2)',
+  },
+  sizeModalDotActive: {backgroundColor: '#E91E63'},
+  sizeModalImage: {width: '100%', height: '100%'},
   sizeModalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1339,6 +1966,96 @@ const styles = StyleSheet.create({
 
   emptyContainer: {alignItems: 'center', marginTop: 40},
   emptyText: {marginTop: 10, color: '#AAA', fontSize: 12},
+
+  sizeModalArrow: {
+    position: 'absolute',
+    top: '50%',
+    marginTop: -18,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(0,0,0,0.35)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  sizeModalArrowLeft: {left: 8},
+  sizeModalArrowRight: {right: 8},
+  sizeModalCounter: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 10,
+  },
+  sizeModalCounterText: {color: '#fff', fontSize: 11, fontWeight: 'bold'},
+  viewerContainer: {flex: 1, backgroundColor: '#000'},
+  viewerClose: {
+    position: 'absolute',
+    top: 40,
+    right: 16,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  viewerCounter: {
+    position: 'absolute',
+    top: 48,
+    left: 16,
+    backgroundColor: 'rgba(255,255,255,0.2)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  viewerCounterText: {color: '#fff', fontSize: 12, fontWeight: 'bold'},
+  catalogPriceMax: {fontSize: 11, fontWeight: '600', color: '#999'},
+  btnCameraCompact: {
+    backgroundColor: '#E91E63',
+    width: 38,
+    height: 38,
+    borderRadius: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  inputCompactError: {borderColor: '#D32F2F', backgroundColor: '#FFF5F5'},
+
+  itemPromo: {fontSize: 10, color: '#2E7D32', fontWeight: 'bold'},
+  giftBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FFF3E0',
+    borderWidth: 1,
+    borderColor: '#FFB74D',
+    borderRadius: 8,
+    padding: 8,
+    marginBottom: 6,
+  },
+  giftText: {flex: 1, fontSize: 12, fontWeight: 'bold', color: '#E65100'},
+  giftHint: {fontSize: 11, color: '#777', marginBottom: 6},
+  promoWarn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#FFF3E0',
+    marginHorizontal: 10,
+    marginBottom: 6,
+    padding: 8,
+    borderRadius: 8,
+  },
+  promoWarnText: {flex: 1, fontSize: 11, color: '#E65100'},
+
+  fullWidth: {width: '100%'},
+  btnSaveNewCustomerFull: {
+    width: '100%',
+    height: 40,
+    flexDirection: 'row',
+    marginBottom: 8,
+  },
 });
 
 export default BazarCashierScreen;

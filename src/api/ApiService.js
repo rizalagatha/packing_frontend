@@ -326,6 +326,7 @@ export const searchSpkByBarcodeApi = (barcode, token) => {
 export const getWhatsappQrApi = token => {
   return apiClient.get('/whatsapp/qr', {
     headers: {Authorization: `Bearer ${token}`},
+    timeout: 35000,
   });
 };
 
@@ -337,6 +338,20 @@ export const deleteWhatsappSessionApi = token => {
 
 export const getWhatsappStatusApi = token => {
   return apiClient.get('/whatsapp/status', {
+    headers: {Authorization: `Bearer ${token}`},
+    timeout: 10000,
+  });
+};
+
+export const getWhatsappLogApi = (params, token) => {
+  return apiClient.get('/whatsapp/log', {
+    params,
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const getWhatsappActivityApi = token => {
+  return apiClient.get('/whatsapp/activity', {
     headers: {Authorization: `Bearer ${token}`},
   });
 };
@@ -862,6 +877,92 @@ export const createBazarCustomerApi = (nama, hp, cabang, token) => {
     {nama, hp, cabang},
     {headers: {Authorization: `Bearer ${token}`}},
   );
+};
+
+export const checkoutBazarApi = (payload, token) => {
+  return apiClient.post('/bazar/checkout', payload, {
+    headers: {Authorization: `Bearer ${token}`},
+    timeout: 15000,
+  });
+};
+
+export const getBazarRekeningApi = token => {
+  return apiClient.get('/bazar/rekening', {
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const searchBazarCatalogApi = (params, token) => {
+  return apiClient.get('/bazar/catalog', {
+    params, // { q, kategori, tipe, jenisKain, offset, limit }
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const getBazarProductApi = (barcode, token) => {
+  return apiClient.get(`/bazar/product/${encodeURIComponent(barcode)}`, {
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const getBazarFilterOptionsApi = (token, params) => {
+  return apiClient.get('/bazar/filters', {
+    params,
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const searchBazarCustomersApi = (q, token) => {
+  return apiClient.get('/bazar/customers', {
+    params: {q},
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const getBazarDefaultCustomerApi = token => {
+  return apiClient.get('/bazar/default-customer', {
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const getBazarSalesHistoryApi = (params, token) => {
+  return apiClient.get('/bazar/history', {
+    params,
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const getBazarSaleDetailApi = (nomor, token) => {
+  return apiClient.get(`/bazar/history/${encodeURIComponent(nomor)}`, {
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const getBazarKoreksiHistoryApi = token => {
+  return apiClient.get('/bazar/koreksi/history', {
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const getBazarProductImagesApi = (kode, token) => {
+  return apiClient.get(`/bazar/images/${encodeURIComponent(kode)}`, {
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
+export const getBazarPromoDiscountsApi = (barcodes, token) => {
+  return apiClient.post(
+    '/bazar/promo-discounts',
+    {barcodes},
+    {headers: {Authorization: `Bearer ${token}`}, timeout: 10000},
+  );
+};
+
+export const getStoreDirectoryApi = token => {
+  return apiClient.get('/app/store-directory', {
+    headers: {Authorization: `Bearer ${token}`},
+    timeout: 10000,
+  });
 };
 
 // --- Terima Retur DC ---

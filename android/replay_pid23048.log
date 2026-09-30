@@ -1,0 +1,6 @@
+JvmtiExport can_access_local_variables 0
+JvmtiExport can_hotswap_or_post_breakpoint 0
+JvmtiExport can_post_on_exceptions 0
+# 842 ciObject found
+instanceKlass org/gradle/internal/snapshot/impl/AbstractValueProcessor
+ciMethodData org/gradle/internal/snapshot/impl/DefaultIsolatableFactory$IsolatableVisitor managedImmutableValue (Lorg/gradle/internal/state/Managed;)Ljava/lang/Object; 2 5468 orig 80 0 0 0 0 0 0 0 0 0 0 0 0 59 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 data 17 0x20005 0x0 0x0 0x23b003b3600 0x145c 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x0 0x9 0x2 0x0 0x0 oops 1

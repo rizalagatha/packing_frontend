@@ -16,18 +16,22 @@ import {
   SafeAreaView,
   ActivityIndicator, // Tambah ini
 } from 'react-native';
-import * as DB from '../services/Database';
+import {
+  getBazarProductApi,
+  getBazarKoreksiHistoryApi,
+  uploadKoreksiBazarApi,
+} from '../api/ApiService';
 import Icon from 'react-native-vector-icons/Feather';
-import {uploadKoreksiBazarApi} from '../api/ApiService';
 import {AuthContext} from '../context/AuthContext'; // Tambah ini
 
 const BazarOpnameScreen = () => {
-  // 1. Ambil data Token dan User dari Context
   const {userToken, userInfo} = useContext(AuthContext);
 
   const [mode, setMode] = useState('LIST');
   const [history, setHistory] = useState([]);
-  const [isLoading, setIsLoading] = useState(false); // Tambah state loading
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const attemptRef = useRef({signature: '', noKoreksi: ''});
 
   const [form, setForm] = useState({
     barcode: '',
@@ -38,110 +42,106 @@ const BazarOpnameScreen = () => {
 
   const inputFisikRef = useRef(null);
 
+  const loadHistory = useCallback(async () => {
+    setIsLoadingHistory(true);
+    try {
+      const res = await getBazarKoreksiHistoryApi(userToken);
+      setHistory(res.data.data || []);
+    } catch (error) {
+      Alert.alert('Gagal', 'Gagal memuat riwayat koreksi.');
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  }, [userToken]);
+
   useEffect(() => {
     loadHistory();
   }, [loadHistory]);
 
-  const loadHistory = useCallback(async () => {
-    const data = await DB.getBazarOpnameHistory();
-    setHistory(data);
-  }, []);
-
   const handleSearchBarcode = async code => {
-    const item = await DB.getBarangBazarByBarcode(code);
-    if (item) {
+    const barcode = String(code || '').trim();
+    if (!barcode) {
+      return;
+    }
+    try {
+      const res = await getBazarProductApi(barcode, userToken);
+      const item = res.data.data;
       setForm(prev => ({
         ...prev,
         barcode: item.barcode,
-        nama: item.nama,
-        stokSistem: 0,
+        nama: `${item.nama} (${item.ukuran})`,
+        stokSistem: item.stok,
       }));
       inputFisikRef.current?.focus();
-    } else {
-      Alert.alert('Eror', 'Barang tidak ditemukan di database bazar.');
+    } catch (error) {
+      if (error.response?.status === 404) {
+        Alert.alert('Eror', 'Barang tidak ditemukan di database bazar.');
+      } else {
+        Alert.alert('Eror', 'Gagal menghubungi server.');
+      }
     }
   };
 
   const handleSave = async () => {
+    if (isSaving) {
+      return;
+    }
     if (!form.barcode || !form.fisik) {
       return Alert.alert('Pesan', 'Data belum lengkap');
     }
-
     const qtyFisik = parseFloat(form.fisik);
-    const selisih = qtyFisik - form.stokSistem;
-    const noKoreksi = `KOR-BZR-${Date.now()}`;
-
-    const header = {
-      no_koreksi: noKoreksi,
-      tanggal: new Date().toISOString(),
-      operator: userInfo?.kode || 'ADMIN', // Gunakan kode user login
-    };
-
-    const details = [
-      {
-        barcode: form.barcode,
-        qty_sistem: form.stokSistem,
-        qty_fisik: qtyFisik,
-        selisih,
-      },
-    ];
-
-    await DB.saveBazarOpname(header, details);
-    setMode('LIST');
-    await loadHistory();
-    setForm({barcode: '', nama: '', stokSistem: 0, fisik: ''});
-  };
-
-  const handleUpload = async () => {
-    const pendingData = await DB.getPendingBazarOpname();
-
-    if (pendingData.length === 0) {
-      return Alert.alert('Info', 'Semua data sudah ter-upload.');
+    if (isNaN(qtyFisik) || qtyFisik < 0) {
+      return Alert.alert('Pesan', 'Jumlah fisik tidak valid');
     }
 
-    setIsLoading(true);
+    // Nomor koreksi dipertahankan selama input sama, jadi retry setelah
+    // sinyal putus tidak membuat koreksi ganda.
+    const signature = `${form.barcode}|${qtyFisik}`;
+    if (attemptRef.current.signature !== signature) {
+      attemptRef.current = {signature, noKoreksi: `KOR-BZR-${Date.now()}`};
+    }
+
+    setIsSaving(true);
     try {
-      const grouped = pendingData.reduce((acc, item) => {
-        if (!acc[item.no_koreksi]) {
-          acc[item.no_koreksi] = {
-            header: {
-              no_koreksi: item.no_koreksi,
-              tanggal: item.tanggal,
-              operator: item.operator,
+      // Ambil stok terbaru: penjualan di tablet lain bisa mengubah stok
+      // sejak barcode dicari.
+      const fresh = await getBazarProductApi(form.barcode, userToken);
+      const stokSistem = fresh.data.data.stok;
+      const selisih = qtyFisik - stokSistem;
+
+      await uploadKoreksiBazarApi(
+        {
+          header: {
+            no_koreksi: attemptRef.current.noKoreksi,
+            tanggal: new Date().toISOString(),
+            operator: userInfo?.kode || 'ADMIN',
+          },
+          details: [
+            {
+              barcode: form.barcode,
+              qty_sistem: stokSistem,
+              qty_fisik: qtyFisik,
+              selisih,
             },
-            details: [],
-          };
-        }
-        acc[item.no_koreksi].details.push(item);
-        return acc;
-      }, {});
-
-      for (const noKoreksi of Object.keys(grouped)) {
-        const payload = {
-          header: grouped[noKoreksi].header,
-          details: grouped[noKoreksi].details,
+          ],
           targetCabang: userInfo.cabang,
-        };
+        },
+        userToken,
+      );
 
-        const res = await uploadKoreksiBazarApi(payload, userToken);
-        if (res?.data?.success) {
-          await DB.markBazarOpnameUploaded(noKoreksi);
-        }
-      }
-
-      Alert.alert('Sukses', 'Data koreksi stok berhasil dikirim ke pusat.');
-      loadHistory();
+      attemptRef.current = {signature: '', noKoreksi: ''};
+      setForm({barcode: '', nama: '', stokSistem: 0, fisik: ''});
+      setMode('LIST');
+      await loadHistory();
     } catch (error) {
-      console.error(error);
-      Alert.alert('Gagal', 'Koneksi terputus atau server sedang bermasalah.');
+      Alert.alert(
+        'Gagal',
+        error.response?.data?.message ||
+          'Koneksi bermasalah. Tekan Simpan lagi untuk mencoba ulang.',
+      );
     } finally {
-      setIsLoading(false);
+      setIsSaving(false);
     }
-  };
-
-  // Fungsi untuk pewarnaan teks baris (sesuai instruksi sebelumnya)
-  const getRowTextColor = isUploaded => {
-    return isUploaded === 1 ? '#999' : '#333';
   };
 
   return (
@@ -163,11 +163,11 @@ const BazarOpnameScreen = () => {
 
         {/* Tombol Upload (Hanya muncul di mode LIST) */}
         {mode === 'LIST' && (
-          <TouchableOpacity onPress={handleUpload} disabled={isLoading}>
-            {isLoading ? (
+          <TouchableOpacity onPress={loadHistory} disabled={isLoadingHistory}>
+            {isLoadingHistory ? (
               <ActivityIndicator color="#fff" size="small" />
             ) : (
-              <Icon name="upload-cloud" size={24} color="#fff" />
+              <Icon name="refresh-cw" size={24} color="#fff" />
             )}
           </TouchableOpacity>
         )}
@@ -179,29 +179,17 @@ const BazarOpnameScreen = () => {
             data={history}
             keyExtractor={it => it.no_koreksi + it.barcode}
             renderItem={({item}) => (
-              <View
-                style={[
-                  styles.historyCard,
-                  item.is_uploaded === 1 && styles.cardUploaded,
-                ]}>
+              <View style={styles.historyCard}>
                 <View style={styles.flex1}>
-                  <Text
-                    style={[
-                      styles.histName,
-                      {color: getRowTextColor(item.is_uploaded)},
-                    ]}>
-                    {item.nama}
-                  </Text>
+                  <Text style={styles.histName}>{item.nama}</Text>
                   <Text style={styles.histDetail}>
-                    Fisik: {item.qty_fisik} | Selisih: {item.selisih}
+                    Sistem: {item.qty_sistem} | Fisik: {item.qty_fisik} |
+                    Selisih: {item.selisih}
                   </Text>
                   <Text style={styles.histDate}>
                     {new Date(item.tanggal).toLocaleDateString()}
                   </Text>
                 </View>
-                {item.is_uploaded === 1 && (
-                  <Icon name="check-circle" size={16} color="#4CAF50" />
-                )}
               </View>
             )}
           />
@@ -235,6 +223,7 @@ const BazarOpnameScreen = () => {
           <View style={styles.infoBox}>
             <Text style={styles.infoLabel}>Nama Barang:</Text>
             <Text style={styles.infoValue}>{form.nama || '-'}</Text>
+            <Text style={styles.infoLabel}>Stok Sistem: {form.stokSistem}</Text>
           </View>
 
           <Text style={styles.label}>Jumlah Fisik di Meja</Text>
@@ -252,8 +241,15 @@ const BazarOpnameScreen = () => {
             }
           />
 
-          <TouchableOpacity style={styles.btnSave} onPress={handleSave}>
-            <Text style={styles.btnText}>SIMPAN KOREKSI</Text>
+          <TouchableOpacity
+            style={styles.btnSave}
+            onPress={handleSave}
+            disabled={isSaving}>
+            {isSaving ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <Text style={styles.btnText}>SIMPAN KOREKSI</Text>
+            )}
           </TouchableOpacity>
         </View>
       )}

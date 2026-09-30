@@ -1080,14 +1080,14 @@ const StokOpnameScreen = ({navigation}) => {
     }
   };
 
-  const handleDeleteItem = (barcode, lokasi, nama) => {
-    Alert.alert('Hapus Item', `Yakin hapus ${nama} di lokasi ${lokasi}?`, [
+  const handleDeleteItem = (barcode, itemLokasi, nama) => {
+    Alert.alert('Hapus Item', `Yakin hapus ${nama} di lokasi ${itemLokasi}?`, [
       {text: 'Batal'},
       {
         text: 'Hapus',
         style: 'destructive',
         onPress: async () => {
-          await DB.deleteItemOpname(barcode, lokasi);
+          await DB.deleteItemOpname(barcode, itemLokasi);
           await refreshList();
           Toast.show({type: 'success', text1: 'Item dihapus'});
         },
@@ -1161,13 +1161,13 @@ const StokOpnameScreen = ({navigation}) => {
     const textColor = isUploaded ? '#999' : '#333';
 
     // Fungsi Konfirmasi Tambah
-    const confirmIncrement = item => {
+    const confirmIncrement = targetItem => {
       // --- [FITUR BARU] BYPASS KONFIRMASI UNTUK KDC ---
       if (targetCabang.kode === 'KDC') {
         (async () => {
           await DB.incrementOpnameQty(
-            item.barcode,
-            item.lokasi,
+            targetItem.barcode,
+            targetItem.lokasi,
             targetCabang.kode,
           );
           triggerAnimation();
@@ -1177,14 +1177,14 @@ const StokOpnameScreen = ({navigation}) => {
       }
 
       // Logika konfirmasi normal untuk toko
-      Alert.alert('Konfirmasi', `Tambah stok ${item.nama}?`, [
+      Alert.alert('Konfirmasi', `Tambah stok ${targetItem.nama}?`, [
         {text: 'Batal', style: 'cancel'},
         {
           text: 'Tambah',
           onPress: async () => {
             await DB.incrementOpnameQty(
-              item.barcode,
-              item.lokasi,
+              targetItem.barcode,
+              targetItem.lokasi,
               targetCabang.kode,
             );
             triggerAnimation();
@@ -1195,11 +1195,13 @@ const StokOpnameScreen = ({navigation}) => {
     };
 
     // Fungsi Konfirmasi Kurang
-    const confirmDecrement = item => {
-      const isDelete = item.qty_fisik === 1;
+    const confirmDecrement = targetItem => {
+      const isDelete = targetItem.qty_fisik === 1;
       Alert.alert(
         'Konfirmasi',
-        isDelete ? `Hapus ${item.nama}?` : `Kurangi stok ${item.nama}?`,
+        isDelete
+          ? `Hapus ${targetItem.nama}?`
+          : `Kurangi stok ${targetItem.nama}?`,
         [
           {text: 'Batal', style: 'cancel'},
           {
@@ -1207,8 +1209,8 @@ const StokOpnameScreen = ({navigation}) => {
             style: isDelete ? 'destructive' : 'default',
             onPress: async () => {
               await DB.decrementOpnameQty(
-                item.barcode,
-                item.lokasi,
+                targetItem.barcode,
+                targetItem.lokasi,
                 targetCabang.kode,
               );
               triggerAnimation();
@@ -1220,39 +1222,28 @@ const StokOpnameScreen = ({navigation}) => {
     };
 
     return (
-      <View
-        style={[styles.cardItem, isUploaded && {backgroundColor: '#F5F5F5'}]}>
+      <View style={[styles.cardItem, isUploaded && styles.bgUploaded]}>
         <View style={styles.cardInfo}>
           <Text style={[styles.itemName, {color: textColor}]}>{item.nama}</Text>
           <Text style={[styles.itemSub, {color: textColor}]}>
             {item.barcode} | Ukuran: {item.ukuran}
           </Text>
-          <View
-            style={{
-              flexDirection: 'row',
-              flexWrap: 'wrap',
-              gap: 6,
-              marginTop: 6,
-            }}>
+          <View style={styles.badgeContainer}>
             {/* Badge Lokasi / Rak */}
             <View
               style={[
                 styles.badgeLokasi,
-                {marginTop: 0}, // Hilangkan marginTop karena sudah pakai gap dari parent
-                isUploaded && {backgroundColor: '#BDC3C7'},
+                styles.noMarginTop,
+                isUploaded && styles.bgUploadedBadge,
               ]}>
               <Text style={styles.textLokasi}>{item.lokasi}</Text>
             </View>
 
             {/* BARU: Badge Presisi Unit */}
             {item.qty_unit_verified > 0 && (
-              <View
-                style={[
-                  styles.badgeLokasi,
-                  {backgroundColor: '#00897B', marginTop: 0},
-                ]}>
+              <View style={[styles.badgeLokasi, styles.badgePresisi]}>
                 <Icon name="check-circle" size={10} color="#fff" />
-                <Text style={[styles.textLokasi, {marginLeft: 3}]}>
+                <Text style={[styles.textLokasi, styles.marginCheckIcon]}>
                   {item.qty_unit_verified}/{item.qty_fisik} presisi
                 </Text>
               </View>
@@ -1260,22 +1251,14 @@ const StokOpnameScreen = ({navigation}) => {
 
             {/* --- [BARU] Badge Packing Khusus KDC --- */}
             {targetCabang.kode === 'KDC' && item.no_pack && (
-              <View
-                style={[
-                  styles.badgeLokasi,
-                  {backgroundColor: '#4CAF50', marginTop: 0},
-                ]}>
+              <View style={[styles.badgeLokasi, styles.badgePacking]}>
                 <Text style={styles.textLokasi}>PK: {item.no_pack}</Text>
               </View>
             )}
 
             {/* --- [BARU] Badge Packing List Khusus KDC --- */}
             {targetCabang.kode === 'KDC' && item.no_pl && (
-              <View
-                style={[
-                  styles.badgeLokasi,
-                  {backgroundColor: '#9C27B0', marginTop: 0},
-                ]}>
+              <View style={[styles.badgeLokasi, styles.badgePackingList]}>
                 <Text style={styles.textLokasi}>PL: {item.no_pl}</Text>
               </View>
             )}
@@ -1296,17 +1279,7 @@ const StokOpnameScreen = ({navigation}) => {
             {/* --- [FITUR BARU] INPUT MANUAL KHUSUS KDC --- */}
             {targetCabang.kode === 'KDC' && !isUploaded ? (
               <TextInput
-                style={[
-                  styles.textQty,
-                  {
-                    borderBottomWidth: 1,
-                    borderColor: '#1976D2',
-                    minWidth: 50,
-                    textAlign: 'center',
-                    paddingVertical: 0,
-                    paddingHorizontal: 5,
-                  },
-                ]}
+                style={[styles.textQty, styles.inputQtyManual]}
                 keyboardType="numeric"
                 defaultValue={String(item.qty_fisik)}
                 onEndEditing={async e => {
@@ -1333,7 +1306,8 @@ const StokOpnameScreen = ({navigation}) => {
                 }}
               />
             ) : (
-              <Text style={[styles.textQty, isUploaded && {color: '#999'}]}>
+              <Text
+                style={[styles.textQty, isUploaded && styles.textQtyUploaded]}>
                 {item.qty_fisik}
               </Text>
             )}
@@ -1351,10 +1325,6 @@ const StokOpnameScreen = ({navigation}) => {
         </View>
       </View>
     );
-  };
-
-  const getRowTextColor = isUploaded => {
-    return isUploaded ? '#999' : '#333'; // Abu-abu jika sudah terupload, Hitam jika belum
   };
 
   return (
@@ -1377,20 +1347,22 @@ const StokOpnameScreen = ({navigation}) => {
         }}
         keyField="kode"
         renderListItem={item => (
-          <Text style={{padding: 10, fontSize: 16}}>
+          <Text style={styles.cabangItemText}>
             {item.kode} - {item.nama}
           </Text>
         )}
       />
 
       {/* 2. WRAPPER UTAMA RESPONSIF */}
-      <View style={{flex: 1, flexDirection: isLandscape ? 'row' : 'column'}}>
+      <View
+        style={[
+          styles.mainWrapper,
+          isLandscape ? styles.rowDirection : styles.columnDirection,
+        ]}>
         {/* --- KOLOM KIRI (INPUT HEADER) --- */}
         <View
           style={[
-            isLandscape
-              ? {width: '35%', borderRightWidth: 1, borderColor: '#eee'}
-              : {},
+            isLandscape && styles.landscapeLeftCol,
             styles.desktopFormSectionHeaderSection, // Nama arsitektur konsisten
           ]}>
           {/* Header Gudang Aktif & Tombol Kontrol */}
@@ -1400,27 +1372,27 @@ const StokOpnameScreen = ({navigation}) => {
               onPress={() => canSwitchCabang && setIsCabangModalVisible(true)}
               disabled={!canSwitchCabang}>
               <Text style={styles.cabangLabel}>Gudang Aktif</Text>
-              <View style={{flexDirection: 'row', alignItems: 'center'}}>
+              <View style={styles.rowAlignCenter}>
                 <Text style={styles.cabangValue}>{targetCabang.kode}</Text>
                 {canSwitchCabang && (
                   <Icon
                     name="chevron-down"
                     size={16}
                     color="#333"
-                    style={{marginLeft: 4}}
+                    style={styles.chevronIcon}
                   />
                 )}
               </View>
             </TouchableOpacity>
             <View style={styles.headerButtons}>
               <TouchableOpacity
-                style={[styles.btnSmall, {backgroundColor: '#607D8B'}]}
+                style={[styles.btnSmall, styles.btnHistory]}
                 onPress={showHistory}
                 onLongPress={handleFixEmergency}>
                 <Icon name="clock" size={16} color="#fff" />
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.btnSmall, {backgroundColor: '#F57C00'}]}
+                style={[styles.btnSmall, styles.btnMissingUnits]}
                 onPress={showMissingUnits}
                 disabled={isLoadingMissingUnits}>
                 {isLoadingMissingUnits ? (
@@ -1430,17 +1402,17 @@ const StokOpnameScreen = ({navigation}) => {
                 )}
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.btnSmall, {backgroundColor: '#D32F2F'}]}
+                style={[styles.btnSmall, styles.btnReset]}
                 onPress={handleReset}>
                 <Icon name="trash-2" size={16} color="#fff" />
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.btnSmall, {backgroundColor: '#1976D2'}]}
+                style={[styles.btnSmall, styles.btnDownload]}
                 onPress={handleDownload}>
                 <Icon name="download" size={16} color="#fff" />
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.btnSmall, {backgroundColor: '#4CAF50'}]}
+                style={[styles.btnSmall, styles.btnUpload]}
                 onPress={handleUpload}>
                 <Icon name="upload" size={16} color="#fff" />
               </TouchableOpacity>
@@ -1449,8 +1421,8 @@ const StokOpnameScreen = ({navigation}) => {
 
           {/* Area Inputan dengan hide-details */}
           <View style={styles.scanArea}>
-            <View style={{flexDirection: 'row', gap: 10, marginBottom: 10}}>
-              <View style={{flex: 1.5}}>
+            <View style={styles.inputRowGap}>
+              <View style={styles.flex1Point5}>
                 <Text style={styles.label}>Operator</Text>
                 <TextInput
                   style={[
@@ -1463,7 +1435,7 @@ const StokOpnameScreen = ({navigation}) => {
                   onChangeText={handleOperatorNameChange}
                 />
               </View>
-              <View style={{flex: 1}}>
+              <View style={styles.flex1}>
                 <Text style={styles.label}>Lokasi (Scan QR)</Text>
                 <View style={styles.lokasiInputWrapper}>
                   <TextInput
@@ -1507,30 +1479,22 @@ const StokOpnameScreen = ({navigation}) => {
               <View
                 style={[
                   styles.dashboardContainer,
-                  {borderBottomWidth: 1, marginBottom: 10},
+                  styles.dashboardLandscapeBorder,
                 ]}>
                 <View style={styles.statCard}>
                   <Text style={styles.statLabel}>Total SKU</Text>
                   <Text style={styles.statValue}>{summary.totalSKU}</Text>
                 </View>
-                <View
-                  style={[
-                    styles.statCard,
-                    {borderLeftWidth: 1, borderColor: '#eee'},
-                  ]}>
+                <View style={[styles.statCard, styles.statCardBorderLeft]}>
                   <Text style={styles.statLabel}>Total Pcs</Text>
-                  <Text style={[styles.statValue, {color: '#1976D2'}]}>
+                  <Text style={[styles.statValue, styles.statValueBlue]}>
                     {summary.totalQty}
                   </Text>
                 </View>
 
-                <View
-                  style={[
-                    styles.statCard,
-                    {borderLeftWidth: 1, borderColor: '#eee'},
-                  ]}>
+                <View style={[styles.statCard, styles.statCardBorderLeft]}>
                   <Text style={styles.statLabel}>Karung/PL</Text>
-                  <Text style={[styles.statValue, {color: '#673AB7'}]}>
+                  <Text style={[styles.statValue, styles.statValuePurple]}>
                     {summary.totalBulk.toLocaleString()}
                   </Text>
                 </View>
@@ -1566,22 +1530,14 @@ const StokOpnameScreen = ({navigation}) => {
                   {summary.totalSKU.toLocaleString()}
                 </Text>
               </View>
-              <View
-                style={[
-                  styles.statCard,
-                  {borderLeftWidth: 1, borderColor: '#eee'},
-                ]}>
+              <View style={[styles.statCard, styles.statCardBorderLeft]}>
                 <Text style={styles.statLabel}>Total Pcs</Text>
-                <Text style={[styles.statValue, {color: '#1976D2'}]}>
+                <Text style={[styles.statValue, styles.statValueBlue]}>
                   {summary.totalQty.toLocaleString()}
                 </Text>
               </View>
 
-              <View
-                style={[
-                  styles.statCard,
-                  {borderLeftWidth: 1, borderColor: '#eee'},
-                ]}>
+              <View style={[styles.statCard, styles.statCardBorderLeft]}>
                 <Text style={styles.statLabel}>
                   PACK {bulkSummary.totalPack}
                 </Text>
@@ -1628,7 +1584,7 @@ const StokOpnameScreen = ({navigation}) => {
               <Icon name="search" size={14} color="#999" />
               <TextInput
                 placeholder="Cari..."
-                style={{flex: 1, fontSize: 12, padding: 0, paddingLeft: 4}}
+                style={styles.searchSmallInput}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
               />
@@ -1641,7 +1597,7 @@ const StokOpnameScreen = ({navigation}) => {
               data={filteredList}
               renderItem={renderItem} // Pastikan renderItem menggunakan getRowTextColor
               keyExtractor={item => item.barcode + item.lokasi}
-              contentContainerStyle={{paddingBottom: 80, flexGrow: 1}} // Tambahkan flexGrow: 1 agar pesan ke tengah
+              contentContainerStyle={styles.listContentContainer} // Tambahkan flexGrow: 1 agar pesan ke tengah
               ListEmptyComponent={
                 <View style={styles.emptyStateContainer}>
                   <Icon
@@ -1681,7 +1637,7 @@ const StokOpnameScreen = ({navigation}) => {
         visible={isHistoryVisible}
         animationType="slide"
         onRequestClose={() => setIsHistoryVisible(false)}>
-        <SafeAreaView style={{flex: 1, backgroundColor: '#F5F7FA'}}>
+        <SafeAreaView style={styles.modalSafeArea}>
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>Riwayat Upload (Local Log)</Text>
             <TouchableOpacity onPress={() => setIsHistoryVisible(false)}>
@@ -1692,7 +1648,7 @@ const StokOpnameScreen = ({navigation}) => {
           <FlatList
             data={uploadLogs}
             keyExtractor={item => item.id.toString()}
-            contentContainerStyle={{padding: 15}}
+            contentContainerStyle={styles.p15}
             renderItem={({item}) => {
               const detailBarang = item.items_json
                 ? JSON.parse(item.items_json)
@@ -1702,16 +1658,13 @@ const StokOpnameScreen = ({navigation}) => {
               ].join(', ');
               return (
                 <View style={styles.logCard}>
-                  <View style={{flex: 1}}>
+                  <View style={styles.flex1}>
                     <Text style={styles.logDate}>{item.tanggal}</Text>
 
                     <View style={styles.logInfoRow}>
                       <Icon name="map" size={10} color="#E67E22" />
                       <Text
-                        style={[
-                          styles.logSubText,
-                          {color: '#E67E22', fontWeight: 'bold'},
-                        ]}>
+                        style={[styles.logSubText, styles.logSubTextOrange]}>
                         {' '}
                         Rak: {daftarLokasi || 'N/A'}
                       </Text>
@@ -1727,11 +1680,7 @@ const StokOpnameScreen = ({navigation}) => {
 
                     <View style={styles.logInfoRow}>
                       <Icon name="user" size={10} color="#2E7D32" />
-                      <Text
-                        style={[
-                          styles.logSubText,
-                          {color: '#2E7D32', fontWeight: 'bold'},
-                        ]}>
+                      <Text style={[styles.logSubText, styles.logSubTextGreen]}>
                         {' '}
                         Operator: {item.operator || 'N/A'}
                       </Text>
@@ -1746,8 +1695,7 @@ const StokOpnameScreen = ({navigation}) => {
                     </View>
 
                     {/* ---> INI DIA BAGIAN YANG DIUBAH (DITAMBAH FLEXWRAP) <--- */}
-                    <View
-                      style={{flexDirection: 'row', flexWrap: 'wrap', gap: 10}}>
+                    <View style={styles.logActionButtonsWrapper}>
                       {/* TOMBOL 1: LIHAT BARANG */}
                       <TouchableOpacity
                         style={styles.btnDetailHistory}
@@ -1756,7 +1704,7 @@ const StokOpnameScreen = ({navigation}) => {
                           name="eye"
                           size={12}
                           color="#1565C0"
-                          style={{marginRight: 5}}
+                          style={styles.mr5}
                         />
                         <Text style={styles.btnDetailHistoryText}>
                           Lihat {detailBarang.length} Barang
@@ -1765,21 +1713,18 @@ const StokOpnameScreen = ({navigation}) => {
 
                       {/* TOMBOL 2: KIRIM ULANG */}
                       <TouchableOpacity
-                        style={[
-                          styles.btnDetailHistory,
-                          {backgroundColor: '#FFF3E0'},
-                        ]}
+                        style={[styles.btnDetailHistory, styles.bgOrangeLight]}
                         onPress={() => handleResendLog(item)}>
                         <Icon
                           name="upload-cloud"
                           size={12}
                           color="#E65100"
-                          style={{marginRight: 5}}
+                          style={styles.mr5}
                         />
                         <Text
                           style={[
                             styles.btnDetailHistoryText,
-                            {color: '#E65100'},
+                            styles.textOrangeDark,
                           ]}>
                           Kirim Ulang
                         </Text>
@@ -1787,23 +1732,39 @@ const StokOpnameScreen = ({navigation}) => {
 
                       {/* TOMBOL 3: EXPORT EXCEL (BARU) */}
                       <TouchableOpacity
-                        style={[
-                          styles.btnDetailHistory,
-                          {backgroundColor: '#E8F5E9'},
-                        ]}
+                        style={[styles.btnDetailHistory, styles.bgGreenLight]}
                         onPress={() => handleExportExcel(item)}>
                         <Icon
                           name="download"
                           size={12}
                           color="#2E7D32"
-                          style={{marginRight: 5}}
+                          style={styles.mr5}
                         />
                         <Text
                           style={[
                             styles.btnDetailHistoryText,
-                            {color: '#2E7D32'},
+                            styles.textGreenDark,
                           ]}>
                           Export Excel
+                        </Text>
+                      </TouchableOpacity>
+
+                      {/* TOMBOL 4: KOMPARASI DATA */}
+                      <TouchableOpacity
+                        style={[styles.btnDetailHistory, styles.bgPurpleLight]}
+                        onPress={() => handleCompareData(item)}>
+                        <Icon
+                          name="columns"
+                          size={12}
+                          color="#7B1FA2"
+                          style={styles.mr5}
+                        />
+                        <Text
+                          style={[
+                            styles.btnDetailHistoryText,
+                            styles.textPurpleDark,
+                          ]}>
+                          Komparasi
                         </Text>
                       </TouchableOpacity>
                     </View>
@@ -1813,7 +1774,7 @@ const StokOpnameScreen = ({navigation}) => {
                   {/* KODE DI BAWAHNYA (Badge Qty) */}
                   <View style={styles.logQtyBadge}>
                     <Text style={styles.logQtyText}>{item.total_qty}</Text>
-                    <Text style={{fontSize: 10, color: '#fff'}}>Pcs</Text>
+                    <Text style={styles.logQtyUnit}>Pcs</Text>
                   </View>
                 </View>
               );
@@ -1821,7 +1782,7 @@ const StokOpnameScreen = ({navigation}) => {
             ListEmptyComponent={
               <View style={styles.emptyState}>
                 <Icon name="package" size={48} color="#DDD" />
-                <Text style={{color: '#999', marginTop: 10}}>
+                <Text style={styles.emptyStateTextWithMargin}>
                   {lokasi === ''
                     ? 'Isi Lokasi Rak Terlebih Dahulu'
                     : `Belum ada data di Rak ${lokasi}`}
@@ -1842,7 +1803,7 @@ const StokOpnameScreen = ({navigation}) => {
                 <View style={styles.detailPopupHeader}>
                   <View>
                     <Text style={styles.modalTitle}>Detail Barang</Text>
-                    <Text style={{fontSize: 11, color: '#666'}}>
+                    <Text style={styles.subHeaderText}>
                       Daftar item dalam batch ini
                     </Text>
                   </View>
@@ -1858,14 +1819,12 @@ const StokOpnameScreen = ({navigation}) => {
                   keyExtractor={(it, idx) => idx.toString()}
                   renderItem={({item}) => (
                     <View style={styles.detailItemRow}>
-                      <View style={{flex: 1}}>
+                      <View style={styles.flex1}>
                         <Text style={styles.detailItemName}>{item.nama}</Text>
                         <Text style={styles.detailItemSub}>
                           {item.barcode} | Ukuran:{' '}
-                          <Text style={{fontWeight: 'bold', color: '#333'}}>
-                            {item.ukuran}
-                          </Text>{' '}
-                          | Rak: {item.lokasi}
+                          <Text style={styles.boldDark}>{item.ukuran}</Text> |
+                          Rak: {item.lokasi}
                         </Text>
                       </View>
                       <View style={styles.detailQtyBadge}>
@@ -1875,7 +1834,7 @@ const StokOpnameScreen = ({navigation}) => {
                       </View>
                     </View>
                   )}
-                  contentContainerStyle={{paddingBottom: 20}}
+                  contentContainerStyle={styles.pb20}
                 />
               </View>
             </View>
@@ -1887,13 +1846,13 @@ const StokOpnameScreen = ({navigation}) => {
         visible={isMissingUnitsVisible}
         animationType="slide"
         onRequestClose={() => setIsMissingUnitsVisible(false)}>
-        <SafeAreaView style={{flex: 1, backgroundColor: '#F5F7FA'}}>
+        <SafeAreaView style={styles.modalSafeArea}>
           <View style={styles.modalHeader}>
             <View>
               <Text style={styles.modalTitle}>
                 Unit Hilang (Belum Ter-scan)
               </Text>
-              <Text style={{fontSize: 11, color: '#666', marginTop: 2}}>
+              <Text style={styles.subHeaderTextMargin}>
                 Cabang {targetCabang.kode} — Periode{' '}
                 {missingUnitsPeriode || '-'}
               </Text>
@@ -1903,16 +1862,9 @@ const StokOpnameScreen = ({navigation}) => {
             </TouchableOpacity>
           </View>
 
-          <View
-            style={{
-              backgroundColor: '#FFF3E0',
-              padding: 12,
-              flexDirection: 'row',
-              alignItems: 'center',
-              gap: 8,
-            }}>
+          <View style={styles.bannerInfoBox}>
             <Icon name="info" size={16} color="#E65100" />
-            <Text style={{fontSize: 11, color: '#E65100', flex: 1}}>
+            <Text style={styles.bannerInfoText}>
               Unit di bawah tercatat sistem ada di cabang ini (status
               DI_TOKO/RESERVED), tapi belum ter-scan di periode opname aktif —
               kemungkinan hilang, salah lokasi rak, atau memang belum sempat
@@ -1921,13 +1873,13 @@ const StokOpnameScreen = ({navigation}) => {
           </View>
 
           {isLoadingMissingUnits ? (
-            <View style={{padding: 40, alignItems: 'center'}}>
+            <View style={styles.centerP40}>
               <ActivityIndicator size="large" color="#F57C00" />
             </View>
           ) : missingUnits.length === 0 ? (
-            <View style={{padding: 40, alignItems: 'center'}}>
+            <View style={styles.centerP40}>
               <Icon name="check-circle" size={50} color="#4CAF50" />
-              <Text style={{marginTop: 10, color: '#666'}}>
+              <Text style={styles.centerSubtitle}>
                 Semua unit sudah ter-scan. Tidak ada yang hilang.
               </Text>
             </View>
@@ -1935,30 +1887,21 @@ const StokOpnameScreen = ({navigation}) => {
             <FlatList
               data={missingUnits}
               keyExtractor={item => item.unit_serial}
-              contentContainerStyle={{padding: 15}}
+              contentContainerStyle={styles.p15}
               ListHeaderComponent={
-                <Text
-                  style={{
-                    fontSize: 12,
-                    color: '#D32F2F',
-                    fontWeight: 'bold',
-                    marginBottom: 8,
-                  }}>
+                <Text style={styles.missingUnitsHeader}>
                   {missingUnits.length} unit belum ter-scan
                 </Text>
               }
               renderItem={({item}) => (
                 <View style={styles.detailItemRow}>
-                  <View style={{flex: 1}}>
+                  <View style={styles.flex1}>
                     <Text style={styles.detailItemName}>{item.nama}</Text>
                     <Text style={styles.detailItemSub}>
                       {item.unit_kode} | Ukuran: {item.unit_ukuran}
                     </Text>
                     <Text
-                      style={[
-                        styles.detailItemSub,
-                        {color: '#999', marginTop: 2},
-                      ]}>
+                      style={[styles.detailItemSub, styles.detailItemSubGray]}>
                       {item.unit_serial}
                     </Text>
                   </View>
@@ -2013,12 +1956,11 @@ const StokOpnameScreen = ({navigation}) => {
         animationType="slide"
         onRequestClose={() => setIsCompareModalVisible(false)}>
         <View style={styles.modalOverlay}>
-          <View style={[styles.detailPopupContent, {height: '80%'}]}>
+          <View style={[styles.detailPopupContent, styles.height80Percent]}>
             <View style={styles.detailPopupHeader}>
               <View>
                 <Text style={styles.modalTitle}>{compareTitle}</Text>
-                <Text
-                  style={{fontSize: 11, color: '#D32F2F', fontWeight: 'bold'}}>
+                <Text style={styles.mismatchSubtitle}>
                   Hanya menampilkan item yang selisih/mismatch!
                 </Text>
               </View>
@@ -2030,9 +1972,9 @@ const StokOpnameScreen = ({navigation}) => {
             </View>
 
             {mismatchResults.length === 0 ? (
-              <View style={{padding: 40, alignItems: 'center'}}>
+              <View style={styles.centerP40}>
                 <Icon name="check-circle" size={50} color="#4CAF50" />
-                <Text style={{marginTop: 10, color: '#666'}}>
+                <Text style={styles.centerSubtitle}>
                   Data 100% MATCH. Tidak ada selisih.
                 </Text>
               </View>
@@ -2042,40 +1984,22 @@ const StokOpnameScreen = ({navigation}) => {
                 keyExtractor={it => it.barcode}
                 renderItem={({item}) => (
                   <View style={styles.detailItemRow}>
-                    <View style={{flex: 1}}>
+                    <View style={styles.flex1}>
                       <Text style={styles.detailItemName}>{item.nama}</Text>
                       <Text style={styles.detailItemSub}>{item.barcode}</Text>
                     </View>
-                    <View
-                      style={{
-                        flexDirection: 'row',
-                        gap: 10,
-                        alignItems: 'center',
-                      }}>
-                      <View style={{alignItems: 'center'}}>
-                        <Text style={{fontSize: 10, color: '#666'}}>HP</Text>
-                        <Text style={{fontWeight: 'bold'}}>{item.lokal}</Text>
+                    <View style={styles.mismatchValuesRow}>
+                      <View style={styles.centerAlign}>
+                        <Text style={styles.text10Gray}>HP</Text>
+                        <Text style={styles.textBold}>{item.lokal}</Text>
                       </View>
-                      <View style={{alignItems: 'center'}}>
-                        <Text style={{fontSize: 10, color: '#666'}}>
-                          Server
-                        </Text>
-                        <Text style={{fontWeight: 'bold', color: '#1976D2'}}>
-                          {item.server}
-                        </Text>
+                      <View style={styles.centerAlign}>
+                        <Text style={styles.text10Gray}>Server</Text>
+                        <Text style={styles.textBoldBlue}>{item.server}</Text>
                       </View>
-                      <View
-                        style={{
-                          alignItems: 'center',
-                          backgroundColor: '#FFEBEE',
-                          padding: 5,
-                          borderRadius: 5,
-                          minWidth: 40,
-                        }}>
-                        <Text style={{fontSize: 10, color: '#D32F2F'}}>
-                          Selisih
-                        </Text>
-                        <Text style={{fontWeight: 'bold', color: '#D32F2F'}}>
+                      <View style={styles.selisihBadge}>
+                        <Text style={styles.text10Red}>Selisih</Text>
+                        <Text style={styles.textBoldRed}>
                           {item.selisih > 0 ? `+${item.selisih}` : item.selisih}
                         </Text>
                       </View>
@@ -2515,6 +2439,256 @@ const styles = StyleSheet.create({
     color: '#999',
     marginTop: 20,
     fontStyle: 'italic',
+  },
+  bgUploaded: {
+    backgroundColor: '#F5F5F5',
+  },
+  badgeContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 6,
+  },
+  noMarginTop: {
+    marginTop: 0,
+  },
+  bgUploadedBadge: {
+    backgroundColor: '#BDC3C7',
+  },
+  badgePresisi: {
+    backgroundColor: '#00897B',
+    marginTop: 0,
+  },
+  marginCheckIcon: {
+    marginLeft: 3,
+  },
+  badgePacking: {
+    backgroundColor: '#4CAF50',
+    marginTop: 0,
+  },
+  badgePackingList: {
+    backgroundColor: '#9C27B0',
+    marginTop: 0,
+  },
+  inputQtyManual: {
+    borderBottomWidth: 1,
+    borderColor: '#1976D2',
+    minWidth: 50,
+    textAlign: 'center',
+    paddingVertical: 0,
+    paddingHorizontal: 5,
+  },
+  textQtyUploaded: {
+    color: '#999',
+  },
+  cabangItemText: {
+    padding: 10,
+    fontSize: 16,
+  },
+  rowDirection: {
+    flexDirection: 'row',
+  },
+  columnDirection: {
+    flexDirection: 'column',
+  },
+  landscapeLeftCol: {
+    width: '35%',
+    borderRightWidth: 1,
+    borderColor: '#eee',
+  },
+  rowAlignCenter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  chevronIcon: {
+    marginLeft: 4,
+  },
+  btnHistory: {
+    backgroundColor: '#607D8B',
+  },
+  btnMissingUnits: {
+    backgroundColor: '#F57C00',
+  },
+  btnReset: {
+    backgroundColor: '#D32F2F',
+  },
+  btnDownload: {
+    backgroundColor: '#1976D2',
+  },
+  btnUpload: {
+    backgroundColor: '#4CAF50',
+  },
+  inputRowGap: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 10,
+  },
+  flex1Point5: {
+    flex: 1.5,
+  },
+  flex1: {
+    flex: 1,
+  },
+  dashboardLandscapeBorder: {
+    borderBottomWidth: 1,
+    marginBottom: 10,
+  },
+  statCardBorderLeft: {
+    borderLeftWidth: 1,
+    borderColor: '#eee',
+  },
+  statValueBlue: {
+    color: '#1976D2',
+  },
+  statValuePurple: {
+    color: '#673AB7',
+  },
+  searchSmallInput: {
+    flex: 1,
+    fontSize: 12,
+    padding: 0,
+    paddingLeft: 4,
+  },
+  listContentContainer: {
+    paddingBottom: 80,
+    flexGrow: 1,
+  },
+  modalSafeArea: {
+    flex: 1,
+    backgroundColor: '#F5F7FA',
+  },
+  p15: {
+    padding: 15,
+  },
+  logSubTextOrange: {
+    color: '#E67E22',
+    fontWeight: 'bold',
+  },
+  logSubTextGreen: {
+    color: '#2E7D32',
+    fontWeight: 'bold',
+  },
+  logActionButtonsWrapper: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+  },
+  mr5: {
+    marginRight: 5,
+  },
+  bgOrangeLight: {
+    backgroundColor: '#FFF3E0',
+  },
+  textOrangeDark: {
+    color: '#E65100',
+  },
+  bgGreenLight: {
+    backgroundColor: '#E8F5E9',
+  },
+  textGreenDark: {
+    color: '#2E7D32',
+  },
+  bgPurpleLight: {
+    backgroundColor: '#F3E5F5',
+  },
+  textPurpleDark: {
+    color: '#7B1FA2',
+  },
+  logQtyUnit: {
+    fontSize: 10,
+    color: '#fff',
+  },
+  emptyStateTextWithMargin: {
+    color: '#999',
+    marginTop: 10,
+  },
+  subHeaderText: {
+    fontSize: 11,
+    color: '#666',
+  },
+  boldDark: {
+    fontWeight: 'bold',
+    color: '#333',
+  },
+  pb20: {
+    paddingBottom: 20,
+  },
+  subHeaderTextMargin: {
+    fontSize: 11,
+    color: '#666',
+    marginTop: 2,
+  },
+  bannerInfoBox: {
+    backgroundColor: '#FFF3E0',
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  bannerInfoText: {
+    fontSize: 11,
+    color: '#E65100',
+    flex: 1,
+  },
+  centerP40: {
+    padding: 40,
+    alignItems: 'center',
+  },
+  centerSubtitle: {
+    marginTop: 10,
+    color: '#666',
+  },
+  missingUnitsHeader: {
+    fontSize: 12,
+    color: '#D32F2F',
+    fontWeight: 'bold',
+    marginBottom: 8,
+  },
+  detailItemSubGray: {
+    color: '#999',
+    marginTop: 2,
+  },
+  height80Percent: {
+    height: '80%',
+  },
+  mismatchSubtitle: {
+    fontSize: 11,
+    color: '#D32F2F',
+    fontWeight: 'bold',
+  },
+  mismatchValuesRow: {
+    flexDirection: 'row',
+    gap: 10,
+    alignItems: 'center',
+  },
+  centerAlign: {
+    alignItems: 'center',
+  },
+  text10Gray: {
+    fontSize: 10,
+    color: '#666',
+  },
+  textBold: {
+    fontWeight: 'bold',
+  },
+  textBoldBlue: {
+    fontWeight: 'bold',
+    color: '#1976D2',
+  },
+  selisihBadge: {
+    alignItems: 'center',
+    backgroundColor: '#FFEBEE',
+    padding: 5,
+    borderRadius: 5,
+    minWidth: 40,
+  },
+  text10Red: {
+    fontSize: 10,
+    color: '#D32F2F',
+  },
+  textBoldRed: {
+    fontWeight: 'bold',
+    color: '#D32F2F',
   },
 });
 

@@ -150,13 +150,16 @@ const CatalogCard = React.memo(({group, onPress, cardStyle}) => {
             </Text>
           </View>
         </View>
-        <Text style={styles.catalogPrice}>
-          {minPrice === maxPrice
-            ? `Rp ${minPrice.toLocaleString('id-ID')}`
-            : `Rp ${minPrice.toLocaleString(
-                'id-ID',
-              )} - ${maxPrice.toLocaleString('id-ID')}`}
-        </Text>
+        <View>
+          <Text style={styles.catalogPrice} numberOfLines={1}>
+            Rp {minPrice.toLocaleString('id-ID')}
+          </Text>
+          {maxPrice > minPrice && (
+            <Text style={styles.catalogPriceMax} numberOfLines={1}>
+              s/d Rp {maxPrice.toLocaleString('id-ID')}
+            </Text>
+          )}
+        </View>
       </View>
     </TouchableOpacity>
   );
@@ -1570,6 +1573,7 @@ const styles = StyleSheet.create({
   modeActiveBazaar: {backgroundColor: '#E65100', elevation: 2},
   modeText: {fontSize: 14, fontWeight: 'bold', color: '#666'},
   modeTextActive: {color: '#fff'},
+  catalogPriceMax: {fontSize: 11, fontWeight: '600', color: '#999'},
 });
 
 export default PenjualanLangsungScreen;

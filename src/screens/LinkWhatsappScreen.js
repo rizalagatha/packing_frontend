@@ -17,7 +17,9 @@ import {
   getWhatsappQrApi,
   deleteWhatsappSessionApi,
   getWhatsappStatusApi,
+  getWhatsappActivityApi,
 } from '../api/ApiService';
+import {useResponsive} from '../hooks/useResponsive';
 import Toast from 'react-native-toast-message';
 import Icon from 'react-native-vector-icons/Feather';
 
@@ -28,36 +30,76 @@ const LinkWhatsappScreen = () => {
   const [sessionStatus, setSessionStatus] = useState('DISCONNECTED'); // Default Disconnected biar tombol muncul
   const [sessionInfo, setSessionInfo] = useState(null);
 
+  const {isTablet} = useResponsive();
+  const [isShared, setIsShared] = useState(false);
+  const [activity, setActivity] = useState(null);
+
   // State Loading terpisah
   const [isChecking, setIsChecking] = useState(true); // Loading awal saat masuk layar
   const [isActionLoading, setIsActionLoading] = useState(false); // Loading saat klik tombol
 
   // --- 1. Cek Status Sesi ---
+  const loadActivity = useCallback(async () => {
+    try {
+      const response = await getWhatsappActivityApi(userToken);
+      setActivity(response.data.data);
+    } catch (error) {
+      console.log('Load Activity Error:', error);
+    }
+  }, [userToken]);
+
   const checkSession = useCallback(async () => {
     setIsChecking(true);
     try {
       const response = await getWhatsappStatusApi(userToken);
-      const {status, info} = response.data.data;
+      const {status, info, shared} = response.data.data;
 
       setSessionStatus(status);
       setSessionInfo(info);
+      setIsShared(!!shared);
 
-      // Jika sudah connect, pastikan QR hilang
       if (status === 'CONNECTED') {
         setQrCode('');
       }
     } catch (error) {
       console.log('Check Session Error:', error);
-      // Jika error (misal server mati), anggap disconnected agar tombol muncul
       setSessionStatus('DISCONNECTED');
     } finally {
       setIsChecking(false);
     }
-  }, [userToken]);
+    loadActivity();
+  }, [userToken, loadActivity]);
 
   useEffect(() => {
     checkSession();
   }, [checkSession]);
+
+  useEffect(() => {
+    if (!qrCode) {
+      return undefined;
+    }
+    const timer = setInterval(async () => {
+      try {
+        const response = await getWhatsappStatusApi(userToken);
+        const {status, info, shared} = response.data.data;
+        if (status === 'CONNECTED') {
+          setSessionStatus(status);
+          setSessionInfo(info);
+          setIsShared(!!shared);
+          setQrCode('');
+          loadActivity();
+          Toast.show({
+            type: 'success',
+            text1: 'Tersambung',
+            text2: 'WhatsApp berhasil ditautkan.',
+          });
+        }
+      } catch (error) {
+        console.log('Polling status error:', error);
+      }
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [qrCode, userToken, loadActivity]);
 
   // --- 2. Generate QR Code ---
   const handleGetQr = async () => {
@@ -69,17 +111,13 @@ const LinkWhatsappScreen = () => {
         setQrCode(response.data.data.qr);
         setSessionStatus('DISCONNECTED');
       } else {
-        Toast.show({
-          type: 'error',
-          text1: 'Gagal',
-          text2: 'QR Code kosong dari server.',
-        });
+        await checkSession();
       }
     } catch (error) {
       Toast.show({
         type: 'error',
         text1: 'Error',
-        text2: 'Gagal mendapatkan QR Code.',
+        text2: error.response?.data?.message || 'Gagal mendapatkan QR Code.',
       });
     } finally {
       setIsActionLoading(false);
@@ -90,7 +128,9 @@ const LinkWhatsappScreen = () => {
   const handleDeleteSession = async () => {
     Alert.alert(
       'Putuskan Tautan?',
-      'WhatsApp bot tidak akan bisa mengirim pesan lagi.',
+      isShared
+        ? 'Nomor ini dipakai semua kasir bazar. Setelah diputus, tidak ada device yang bisa mengirim struk WhatsApp sampai QR dipindai ulang.'
+        : 'WhatsApp bot tidak akan bisa mengirim pesan lagi.',
       [
         {text: 'Batal', style: 'cancel'},
         {
@@ -120,6 +160,103 @@ const LinkWhatsappScreen = () => {
           style: 'destructive',
         },
       ],
+    );
+  };
+
+  const formatDateTime = value => {
+    if (!value) {
+      return '-';
+    }
+    return new Date(value).toLocaleString('id-ID', {
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
+  const renderActivity = () => {
+    if (isChecking && !activity) {
+      return null;
+    }
+    const isOn = sessionStatus === 'CONNECTED';
+    const senders = activity?.senders || [];
+
+    return (
+      <View
+        style={[styles.activityCard, isTablet && styles.activityCardTablet]}>
+        <View style={styles.activityHeader}>
+          <Text style={styles.activityTitle}>Sesi Aktif</Text>
+          <View
+            style={[
+              styles.statusPill,
+              isOn ? styles.statusPillOn : styles.statusPillOff,
+            ]}>
+            <Text
+              style={[
+                styles.statusPillText,
+                isOn ? styles.statusPillTextOn : styles.statusPillTextOff,
+              ]}>
+              {isOn ? 'AKTIF' : 'TIDAK AKTIF'}
+            </Text>
+          </View>
+        </View>
+
+        {isShared && (
+          <Text style={styles.sharedNote}>
+            Nomor bersama: dipakai semua kasir dan device bazar.
+          </Text>
+        )}
+
+        {isOn && sessionInfo && (
+          <View style={styles.infoRow}>
+            <Text style={styles.label}>Aktif sejak</Text>
+            <Text style={styles.value}>
+              {formatDateTime(sessionInfo.connectedAt)}
+            </Text>
+          </View>
+        )}
+
+        <View style={styles.statRow}>
+          <View style={styles.statBox}>
+            <Text style={styles.statValue}>{activity?.ok ?? 0}</Text>
+            <Text style={styles.statLabel}>Terkirim (24 jam)</Text>
+          </View>
+          <View style={styles.statBox}>
+            <Text style={[styles.statValue, styles.statValueFail]}>
+              {activity?.gagal ?? 0}
+            </Text>
+            <Text style={styles.statLabel}>Gagal (24 jam)</Text>
+          </View>
+          <View style={styles.statBox}>
+            <Text style={styles.statValue}>{sessionInfo?.queue ?? 0}</Text>
+            <Text style={styles.statLabel}>Antrean</Text>
+          </View>
+        </View>
+
+        <Text style={styles.activityLabel}>PENGIRIM (24 JAM TERAKHIR)</Text>
+        {senders.length === 0 ? (
+          <Text style={styles.emptyActivity}>Belum ada pengiriman.</Text>
+        ) : (
+          senders.map(item => (
+            <View
+              key={`${item.user_kode}-${item.cabang}`}
+              style={styles.senderRow}>
+              <View>
+                <Text style={styles.senderName}>
+                  {item.user_kode || '(tidak tercatat)'}
+                </Text>
+                <Text style={styles.senderMeta}>
+                  {item.cabang || '-'} | terakhir {formatDateTime(item.last_at)}
+                </Text>
+              </View>
+              <Text style={styles.senderCount}>
+                {item.ok}/{item.total}
+              </Text>
+            </View>
+          ))
+        )}
+      </View>
     );
   };
 
@@ -250,15 +387,34 @@ const LinkWhatsappScreen = () => {
     );
   };
 
+  const refreshControl = (
+    <RefreshControl refreshing={isChecking} onRefresh={checkSession} />
+  );
+
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        refreshControl={
-          <RefreshControl refreshing={isChecking} onRefresh={checkSession} />
-        }>
-        {renderContent()}
-      </ScrollView>
+      {isTablet ? (
+        <View style={styles.tabletRow}>
+          <ScrollView
+            style={styles.tabletLeftPane}
+            contentContainerStyle={styles.tabletLeftScroll}
+            refreshControl={refreshControl}>
+            {renderContent()}
+          </ScrollView>
+          <ScrollView
+            style={styles.tabletRightPane}
+            contentContainerStyle={styles.tabletRightScroll}>
+            {renderActivity()}
+          </ScrollView>
+        </View>
+      ) : (
+        <ScrollView
+          contentContainerStyle={styles.content}
+          refreshControl={refreshControl}>
+          {renderContent()}
+          {renderActivity()}
+        </ScrollView>
+      )}
     </SafeAreaView>
   );
 };
@@ -385,6 +541,86 @@ const styles = StyleSheet.create({
   refreshText: {
     color: '#1976D2',
     fontWeight: 'bold',
+  },
+
+  tabletRow: {flex: 1, flexDirection: 'row'},
+  tabletLeftPane: {
+    flex: 4,
+    borderRightWidth: 1,
+    borderRightColor: '#E0E0E0',
+  },
+  tabletLeftScroll: {flexGrow: 1, padding: 24, alignItems: 'center'},
+  tabletRightPane: {flex: 6, backgroundColor: '#FAFAFA'},
+  tabletRightScroll: {padding: 24},
+
+  activityCard: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 20,
+    width: '100%',
+    marginTop: 20,
+    elevation: 2,
+  },
+  activityCardTablet: {marginTop: 0},
+  activityHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  activityTitle: {fontSize: 16, fontWeight: 'bold', color: '#212121'},
+  statusPill: {paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12},
+  statusPillOn: {backgroundColor: '#E8F5E9'},
+  statusPillOff: {backgroundColor: '#FFEBEE'},
+  statusPillText: {fontSize: 11, fontWeight: 'bold'},
+  statusPillTextOn: {color: '#2E7D32'},
+  statusPillTextOff: {color: '#D32F2F'},
+  sharedNote: {
+    fontSize: 12,
+    color: '#1565C0',
+    backgroundColor: '#E3F2FD',
+    padding: 8,
+    borderRadius: 8,
+    marginBottom: 14,
+  },
+  statRow: {flexDirection: 'row', gap: 10, marginVertical: 14},
+  statBox: {
+    flex: 1,
+    backgroundColor: '#F5F7FA',
+    borderRadius: 10,
+    padding: 12,
+    alignItems: 'center',
+  },
+  statValue: {fontSize: 20, fontWeight: 'bold', color: '#212121'},
+  statValueFail: {color: '#D32F2F'},
+  statLabel: {
+    fontSize: 11,
+    color: '#757575',
+    marginTop: 2,
+    textAlign: 'center',
+  },
+  activityLabel: {
+    fontSize: 11,
+    fontWeight: 'bold',
+    color: '#999',
+    marginBottom: 6,
+  },
+  senderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F0F0F0',
+  },
+  senderName: {fontSize: 13, fontWeight: '600', color: '#212121'},
+  senderMeta: {fontSize: 11, color: '#999', marginTop: 2},
+  senderCount: {fontSize: 12, fontWeight: 'bold', color: '#333'},
+  emptyActivity: {
+    fontSize: 12,
+    color: '#999',
+    textAlign: 'center',
+    marginTop: 8,
   },
 });
 

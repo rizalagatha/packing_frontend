@@ -53,6 +53,7 @@ import MintaBahanDetailScreen from './src/screens/MintaBahanDetailScreen';
 import MintaBahanFormScreen from './src/screens/MintaBahanFormScreen';
 import BukuTamuBrowseScreen from './src/screens/BukuTamuBrowseScreen';
 import BukuTamuDetailScreen from './src/screens/BukuTamuDetailScreen';
+import WhatsappLogScreen from './src/screens/WhatsappLogScreen';
 
 const Stack = createNativeStackNavigator();
 
@@ -458,6 +459,15 @@ const App = () => {
               component={BukuTamuDetailScreen}
               options={{
                 title: 'Detail Sesi',
+                headerStyle: {backgroundColor: '#E91E63'},
+                headerTintColor: '#fff',
+              }}
+            />
+            <Stack.Screen
+              name="WhatsappLog"
+              component={WhatsappLogScreen}
+              options={{
+                title: 'Riwayat Kirim WA',
                 headerStyle: {backgroundColor: '#E91E63'},
                 headerTintColor: '#fff',
               }}

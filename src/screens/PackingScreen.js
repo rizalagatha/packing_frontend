@@ -216,14 +216,37 @@ const PackingScreen = ({navigation}) => {
           return;
         }
 
-        // Fallback: barcode SKU-level lama — baru di sini strip leading zero
-        const cleanedBarcode = rawBarcode.trim().replace(/^0+/, '');
-        const response = await validateBarcodeApi(
-          cleanedBarcode,
-          userInfo.cabang,
-          userToken,
-          spk.spkd_nomor,
-        );
+        // Fallback: barcode SKU-level lama. Coba mentah dulu (nol di depan
+        // bisa jadi bagian sah dari kode), baru fallback ke versi tanpa nol
+        // depan untuk barcode lama yang memang butuh stripping.
+        const trimmedRaw = rawBarcode.trim();
+        let cleanedBarcode = trimmedRaw;
+        let response;
+        try {
+          response = await validateBarcodeApi(
+            cleanedBarcode,
+            userInfo.cabang,
+            userToken,
+            spk.spkd_nomor,
+          );
+        } catch (rawError) {
+          if (rawError.response?.status === 404 && /^0/.test(trimmedRaw)) {
+            const strippedBarcode = trimmedRaw.replace(/^0+/, '');
+            if (strippedBarcode && strippedBarcode !== trimmedRaw) {
+              cleanedBarcode = strippedBarcode;
+              response = await validateBarcodeApi(
+                cleanedBarcode,
+                userInfo.cabang,
+                userToken,
+                spk.spkd_nomor,
+              );
+            } else {
+              throw rawError;
+            }
+          } else {
+            throw rawError;
+          }
+        }
         const product = response.data.data;
 
         setItems(prevItems => {
@@ -343,10 +366,28 @@ const PackingScreen = ({navigation}) => {
           return;
         }
 
-        // Fallback: jalur lama, barcode SKU-level (ambigu antar SPK)
-        const cleanedBarcode = trimmedBarcode.replace(/^0+/, '');
-        const response = await searchSpkByBarcodeApi(cleanedBarcode, userToken);
-        const spkData = response.data.data.items;
+        // Fallback: jalur lama, barcode SKU-level (ambigu antar SPK).
+        // Coba barcode APA ADANYA dulu — nol di depan bisa jadi bagian sah
+        // dari kode (mis. "02xxxx"), bukan sekadar padding. Baru kalau
+        // gagal, coba versi tanpa nol depan untuk barcode lama yang memang
+        // di-scan dengan padding berlebih.
+        let cleanedBarcode = trimmedBarcode;
+        let response = await searchSpkByBarcodeApi(cleanedBarcode, userToken);
+        let spkData = response.data.data.items;
+
+        if (spkData.length === 0 && /^0/.test(trimmedBarcode)) {
+          const strippedBarcode = trimmedBarcode.replace(/^0+/, '');
+          if (strippedBarcode && strippedBarcode !== trimmedBarcode) {
+            const retryResponse = await searchSpkByBarcodeApi(
+              strippedBarcode,
+              userToken,
+            );
+            if (retryResponse.data.data.items.length > 0) {
+              cleanedBarcode = strippedBarcode;
+              spkData = retryResponse.data.data.items;
+            }
+          }
+        }
 
         if (spkData.length === 0) {
           Toast.show({

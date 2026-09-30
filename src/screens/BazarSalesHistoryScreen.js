@@ -1,4 +1,4 @@
-import React, {useState, useEffect} from 'react';
+import React, {useState, useEffect, useContext, useCallback} from 'react';
 import {
   View,
   Text,
@@ -7,39 +7,63 @@ import {
   SafeAreaView,
   TouchableOpacity,
   RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
-import * as DB from '../services/Database';
 import Icon from 'react-native-vector-icons/Feather';
+import Toast from 'react-native-toast-message';
 import StrukModal from '../components/StrukModal';
+import {AuthContext} from '../context/AuthContext';
+import {
+  getBazarSalesHistoryApi,
+  getBazarSaleDetailApi,
+} from '../api/ApiService';
 
 const BazarSalesHistoryScreen = ({navigation}) => {
+  const {userToken} = useContext(AuthContext);
   const [history, setHistory] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isOpening, setIsOpening] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [selectedData, setSelectedData] = useState(null);
   const [isModalVisible, setIsModalVisible] = useState(false);
 
-  useEffect(() => {
-    loadHistory();
-  }, []);
-
-  const loadHistory = async () => {
+  const loadHistory = useCallback(async () => {
     try {
-      // 2. Panggil fungsi yang sudah kita buat di Database.js
-      // JANGAN panggil DB.executeSql karena itu tidak diexport
-      const data = await DB.getBazarSalesHistory();
-      setHistory(data);
+      const res = await getBazarSalesHistoryApi({}, userToken);
+      setHistory(res.data.data || []);
     } catch (e) {
-      console.error('Gagal memuat riwayat:', e);
+      Toast.show({
+        type: 'error',
+        text1: 'Gagal',
+        text2: 'Gagal memuat riwayat penjualan.',
+      });
     } finally {
+      setIsLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [userToken]);
+
+  useEffect(() => {
+    loadHistory();
+  }, [loadHistory]);
 
   const handleOpenDetail = async soNomor => {
-    const fullData = await DB.getBazarSaleDetail(soNomor);
-    if (fullData) {
-      setSelectedData(fullData);
+    if (isOpening) {
+      return;
+    }
+    setIsOpening(true);
+    try {
+      const res = await getBazarSaleDetailApi(soNomor, userToken);
+      setSelectedData(res.data.data);
       setIsModalVisible(true);
+    } catch (e) {
+      Toast.show({
+        type: 'error',
+        text1: 'Gagal',
+        text2: 'Gagal memuat detail nota.',
+      });
+    } finally {
+      setIsOpening(false);
     }
   };
 
@@ -51,39 +75,31 @@ const BazarSalesHistoryScreen = ({navigation}) => {
   const renderItem = ({item}) => (
     <TouchableOpacity
       style={styles.card}
-      onPress={() => handleOpenDetail(item.so_nomor)} // <-- TAMBAHKAN INI
-    >
-      <View style={styles.card}>
-        <View style={styles.row}>
-          <Text style={styles.noNota}>{item.so_nomor}</Text>
-          <View
-            style={[
-              styles.badge,
-              item.is_uploaded ? styles.badgeUploaded : styles.badgeLocal,
-            ]}>
-            <Text
-              style={[
-                styles.badgeText,
-                item.is_uploaded
-                  ? styles.badgeTextUploaded
-                  : styles.badgeTextLocal,
-              ]}>
-              {item.is_uploaded ? 'TERKIRIM' : 'LOCAL'}
-            </Text>
-          </View>
-        </View>
-        <Text style={styles.date}>
-          {new Date(item.so_tanggal).toLocaleString('id-ID')}
+      onPress={() => handleOpenDetail(item.so_nomor)}>
+      <View style={styles.row}>
+        <Text style={styles.noNota}>{item.so_nomor}</Text>
+        <Text style={styles.total}>
+          Rp {(parseFloat(item.so_total) || 0).toLocaleString('id-ID')}
         </Text>
-        <View style={styles.footer}>
-          <Text style={styles.cusName}>Customer: {item.so_customer}</Text>
-          <Text style={styles.total}>
-            Rp {(parseFloat(item.so_total) || 0).toLocaleString('id-ID')}
-          </Text>
-        </View>
       </View>
+      <Text style={styles.date}>
+        {new Date(item.so_tanggal).toLocaleString('id-ID')} | Kasir:{' '}
+        {item.so_user_kasir}
+      </Text>
+      <Text style={styles.cusName}>
+        Customer: {item.cus_nama || item.so_customer}
+        {item.so_hp ? ` | ${item.so_hp}` : ''}
+      </Text>
     </TouchableOpacity>
   );
+
+  if (isLoading) {
+    return (
+      <SafeAreaView style={styles.container}>
+        <ActivityIndicator size="large" color="#E91E63" style={styles.loader} />
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.container}>
@@ -201,6 +217,7 @@ const styles = StyleSheet.create({
   badgeTextLocal: {color: '#E65100'},
   listEmpty: {flex: 1},
   listContent: {padding: 15},
+  loader: {marginTop: 50},
 });
 
 export default BazarSalesHistoryScreen;

@@ -1,4 +1,4 @@
-import React, {useState, useEffect} from 'react';
+import React, {useState, useEffect, useContext, useCallback} from 'react';
 import {
   View,
   Text,
@@ -8,13 +8,22 @@ import {
   SafeAreaView,
   ScrollView,
   Alert,
+  ActivityIndicator,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Feather';
-import * as DB from '../services/Database';
+import {AuthContext} from '../context/AuthContext';
+import {getBazarRekeningApi} from '../api/ApiService';
 import {useResponsive} from '../hooks/useResponsive';
 
-const PaymentModal = ({visible, total, onClose, onFinish}) => {
+const PaymentModal = ({
+  visible,
+  total,
+  onClose,
+  onFinish,
+  isSubmitting = false,
+}) => {
   const {isTablet} = useResponsive();
+  const {userToken} = useContext(AuthContext);
   const [payAmount, setPayAmount] = useState('0');
   const [method, setMethod] = useState('CASH');
   const [change, setChange] = useState(0);
@@ -33,16 +42,17 @@ const PaymentModal = ({visible, total, onClose, onFinish}) => {
       setMethod('CASH');
       setSelectedRek(null);
     }
-  }, [visible]);
+  }, [visible, loadRekening]);
 
-  const loadRekening = async () => {
+  const loadRekening = useCallback(async () => {
     try {
-      const list = await DB.getMasterRekening();
-      setRekeningList(list);
+      const res = await getBazarRekeningApi(userToken);
+      setRekeningList(res.data.data || []);
     } catch (e) {
-      console.error('Gagal load rekening', e);
+      console.log('Gagal load rekening', e);
+      setRekeningList([]);
     }
-  };
+  }, [userToken]);
 
   const handleKeyPress = val => {
     if (val === 'C') {
@@ -82,13 +92,14 @@ const PaymentModal = ({visible, total, onClose, onFinish}) => {
       }
     }
 
+    const isCard = method === 'CARD';
     onFinish({
       total: total,
       bayar: paid,
       kembali: method === 'CASH' ? Math.max(0, change) : 0,
       metode: method,
-      bank_card: selectedRek ? selectedRek.rek_nomor : '',
-      bank_name: selectedRek ? selectedRek.rek_nama : '',
+      bank_card: isCard && selectedRek ? selectedRek.rek_nomor : '',
+      bank_name: isCard && selectedRek ? selectedRek.rek_nama : '',
     });
   };
 
@@ -177,6 +188,14 @@ const PaymentModal = ({visible, total, onClose, onFinish}) => {
                     </TouchableOpacity>
                   ))}
                 </ScrollView>
+
+                {rekeningList.length === 0 && (
+                  <TouchableOpacity onPress={loadRekening}>
+                    <Text style={styles.retryText}>
+                      Rekening belum termuat. Ketuk untuk muat ulang.
+                    </Text>
+                  </TouchableOpacity>
+                )}
               </View>
             )}
 
@@ -228,8 +247,15 @@ const PaymentModal = ({visible, total, onClose, onFinish}) => {
               </Text>
             </View>
 
-            <TouchableOpacity style={styles.btnDone} onPress={submitPayment}>
-              <Text style={styles.btnDoneText}>KONFIRMASI PEMBAYARAN</Text>
+            <TouchableOpacity
+              style={[styles.btnDone, isSubmitting && styles.btnDoneDisabled]}
+              onPress={submitPayment}
+              disabled={isSubmitting}>
+              {isSubmitting ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <Text style={styles.btnDoneText}>KONFIRMASI PEMBAYARAN</Text>
+              )}
             </TouchableOpacity>
           </ScrollView>
         </SafeAreaView>
@@ -351,6 +377,8 @@ const styles = StyleSheet.create({
   keyTextWhite: {color: '#fff'},
   changeNegative: {color: '#F44336'},
   changePositive: {color: '#2E7D32'},
+  btnDoneDisabled: {backgroundColor: '#A5D6A7'},
+  retryText: {fontSize: 11, color: '#E91E63', marginTop: 8},
 });
 
 export default PaymentModal;

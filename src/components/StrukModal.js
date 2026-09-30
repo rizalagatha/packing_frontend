@@ -16,7 +16,7 @@ import {
 import Icon from 'react-native-vector-icons/Feather';
 import PrinterService from '../services/PrinterService';
 import ViewShot from 'react-native-view-shot';
-import {sendStrukWaImageApi} from '../api/ApiService';
+import {sendStrukWaImageApi, getStoreDirectoryApi} from '../api/ApiService';
 import {AuthContext} from '../context/AuthContext';
 import {useResponsive} from '../hooks/useResponsive';
 
@@ -31,7 +31,14 @@ const formatRupiah = angka => {
   }).format(angka || 0);
 };
 
-const StrukModal = ({visible, onClose, data, onSendWa, isBazar = false}) => {
+const StrukModal = ({
+  visible,
+  onClose,
+  data,
+  onSendWa,
+  isBazar = false,
+  defaultHp = '',
+}) => {
   const viewShotRef = useRef();
   const {userToken, userInfo} = useContext(AuthContext);
   const appLogo = userInfo?.cabang === 'KF1' ? kf1Logo : kaosanLogo;
@@ -44,16 +51,30 @@ const StrukModal = ({visible, onClose, data, onSendWa, isBazar = false}) => {
   const [currentPrinter, setCurrentPrinter] = useState(null);
   const [inputHp, setInputHp] = useState('');
   const [isSendingWa, setIsSendingWa] = useState(false);
+  const [storeDirectory, setStoreDirectory] = useState('');
 
   // --- HOOKS: PINDAHKAN KE ATAS (SEBELUM EARLY RETURN) ---
+
+  const savedHp = data?.header?.so_hp
+    ? String(data.header.so_hp).replace(/^62/, '')
+    : '';
+  const initialHp = defaultHp || savedHp;
 
   // 1. Reset saat modal dibuka
   useEffect(() => {
     if (visible) {
-      setInputHp('');
+      setInputHp(initialHp);
       setIsSendingWa(false);
+      if (!storeDirectory) {
+        getStoreDirectoryApi(userToken)
+          .then(res => setStoreDirectory(res.data?.data?.text || ''))
+          .catch(error =>
+            console.log('Gagal load daftar toko:', error.message),
+          );
+      }
     }
-  }, [visible]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, initialHp, userToken]);
 
   // 2. Mapping Data (displayData) - Menangani Bazar vs Reguler
   const displayData = useMemo(() => {
@@ -84,44 +105,31 @@ const StrukModal = ({visible, onClose, data, onSendWa, isBazar = false}) => {
       };
 
       // Hitung ulang rincian barang untuk tampilan "Harga Ecer"
-      let sumEcerKeseluruhan = 0;
+      let subTotalGross = 0;
+      let totalDiskon = 0;
 
       const displayItems = data.details.map(d => {
-        const promoQty = parseInt(d.promo_qty, 10) || 0;
         const currentQty = parseFloat(d.qty || d.sod_qty || 0);
+        const hargaNota = parseFloat(d.harga || d.sod_harga || 0);
+        const diskonSatuan = parseFloat(d.diskon) || 0;
 
-        // 1. Tentukan Harga Ecer Riil (Harga sebelum bundling/diskon)
-        let hargaEcerRiil = parseFloat(d.harga_jual) || 0;
-
-        if (promoQty > 1) {
-          // Pakai rumus pinalti ecer (+5rb) agar hematnya terlihat besar
-          hargaEcerRiil = Math.floor(100000 / promoQty) + 5000;
-          if (promoQty === 3) {
-            hargaEcerRiil = 38500;
-          }
-        }
-
-        // Jika harga_jual di DB masih 0, fallback ke harga nota agar tidak 0 di struk
-        if (hargaEcerRiil <= 0) {
-          hargaEcerRiil = parseFloat(d.harga || d.sod_harga || 0);
-        }
-
-        const totalBarisEcer = currentQty * hargaEcerRiil;
-        sumEcerKeseluruhan += totalBarisEcer;
+        subTotalGross += currentQty * hargaNota;
+        totalDiskon += currentQty * diskonSatuan;
 
         return {
           nama: d.nama || 'Barang',
           ukuran: d.ukuran || d.sod_ukuran || '',
           qty: currentQty,
-          harga: hargaEcerRiil, // Menampilkan harga ecer asli per unit
-          total: totalBarisEcer, // Menampilkan (qty x ecer asli)
+          // render menampilkan (harga + diskon) sebagai harga satuan,
+          // jadi harga di sini adalah harga setelah diskon
+          harga: hargaNota - diskonSatuan,
+          diskon: diskonSatuan,
+          total: currentQty * hargaNota,
         };
       });
 
       const grandTotalBayar = parseFloat(data.header.so_total) || 0;
-      const hematTotal = sumEcerKeseluruhan - grandTotalBayar;
 
-      // Mapping untuk modul BAZAR
       return {
         perush_nama: userInfo?.perush_nama || 'KAOSAN BAZAR STORE',
         perush_alamat: '',
@@ -131,8 +139,8 @@ const StrukModal = ({visible, onClose, data, onSendWa, isBazar = false}) => {
         kasir: data.header.so_user_nama || data.header.so_user_kasir || 'Kasir',
         customer: getCustomerName(),
         items: displayItems,
-        subTotal: sumEcerKeseluruhan, // Muncul sebagai "Total" di atas hemat
-        totalHemat: hematTotal > 0 ? hematTotal : 0,
+        subTotal: subTotalGross,
+        totalHemat: totalDiskon,
         grandTotal: grandTotalBayar,
         bayar: data.header.so_bayar,
         kembali: data.header.so_kembali,
@@ -283,27 +291,76 @@ const StrukModal = ({visible, onClose, data, onSendWa, isBazar = false}) => {
       return;
     }
     setIsSendingWa(true);
+    let step = 'capture';
     try {
-      const uri = await viewShotRef.current.capture();
-      const formData = new FormData();
-      formData.append('image', {
-        uri: Platform.OS === 'android' ? uri : uri.replace('file://', ''),
-        type: 'image/jpeg',
-        name: 'struk-belanja.jpg',
-      });
+      let uri;
+      try {
+        uri = await viewShotRef.current.capture();
+      } catch (captureError) {
+        console.log('Capture pertama gagal, ulangi:', captureError.message);
+        await new Promise(resolve => setTimeout(resolve, 400));
+        uri = await viewShotRef.current.capture();
+      }
 
+      step = 'upload';
       let targetHp = inputHp.replace(/[^0-9]/g, '');
       if (targetHp.startsWith('0')) {
         targetHp = '62' + targetHp.slice(1);
+      } else if (!targetHp.startsWith('62')) {
+        targetHp = '62' + targetHp;
       }
 
-      formData.append('hp', targetHp);
-      formData.append('caption', `Struk Belanja No: ${displayData.nomor}`);
+      // FormData dibuat ulang tiap percobaan, karena isinya bisa sudah terpakai
+      const buildForm = () => {
+        const formData = new FormData();
+        formData.append('image', {
+          uri: Platform.OS === 'android' ? uri : uri.replace('file://', ''),
+          type: 'image/jpeg',
+          name: 'struk-belanja.jpg',
+        });
+        formData.append('hp', targetHp);
+        const captionText =
+          storeDirectory || `Struk Belanja No: ${displayData.nomor}`;
+        formData.append('caption', captionText);
+        return formData;
+      };
 
-      await sendStrukWaImageApi(formData, userToken);
+      try {
+        await sendStrukWaImageApi(buildForm(), userToken);
+      } catch (firstError) {
+        // Ulangi hanya kalau request tidak sampai (tanpa respons dan bukan timeout).
+        // Timeout tidak diulang karena server mungkin sudah mengirim.
+        const neverReached =
+          !firstError.response && firstError.code !== 'ECONNABORTED';
+        if (!neverReached) {
+          throw firstError;
+        }
+        console.log('Upload pertama gagal, ulangi:', firstError.message);
+        await new Promise(resolve => setTimeout(resolve, 800));
+        await sendStrukWaImageApi(buildForm(), userToken);
+      }
+
       Alert.alert('Berhasil', 'Struk Gambar terkirim!');
     } catch (error) {
-      Alert.alert('Gagal', 'Gagal mengirim gambar.');
+      console.log('Kirim struk gagal:', {
+        step,
+        message: error.message,
+        code: error.code,
+        status: error.response?.status,
+        data: error.response?.data,
+      });
+      const timedOut =
+        error.code === 'ECONNABORTED' || /timeout/i.test(error.message || '');
+      let message = 'Gagal mengirim gambar.';
+      if (error.response?.data?.message) {
+        message = error.response.data.message;
+      } else if (step === 'capture') {
+        message = 'Gagal membuat gambar struk. Coba lagi.';
+      } else if (timedOut) {
+        message =
+          'Pengiriman memakan waktu lama (antrean penuh). Cek Riwayat Kirim WA sebelum mengirim ulang supaya tidak terkirim dobel.';
+      }
+      Alert.alert('Gagal', message);
     } finally {
       setIsSendingWa(false);
     }

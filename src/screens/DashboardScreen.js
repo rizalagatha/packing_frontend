@@ -435,23 +435,23 @@ const DashboardScreen = ({navigation}) => {
     {
       group: 'Bazar / Pameran',
       title: 'Kasir Bazar',
-      desc: 'Transaksi penjualan offline',
+      desc: 'Transaksi penjualan pameran',
       iconName: 'monitor', // Icon seperti mesin kasir
       iconColor: '#E91E63', // Pinkish Red
       bgColor: '#FCE4EC',
       onPress: () => navigation.navigate('BazarCashier'),
       allowed: isBazarUser,
     },
-    {
-      group: 'Bazar / Pameran',
-      title: 'Sinkronisasi',
-      desc: 'Download harga & Upload nota',
-      iconName: 'refresh-cw',
-      iconColor: '#E91E63',
-      bgColor: '#FCE4EC',
-      onPress: () => navigation.navigate('BazarSync'),
-      allowed: isBazarUser,
-    },
+    // {
+    //   group: 'Bazar / Pameran',
+    //   title: 'Sinkronisasi',
+    //   desc: 'Download harga & Upload nota',
+    //   iconName: 'refresh-cw',
+    //   iconColor: '#E91E63',
+    //   bgColor: '#FCE4EC',
+    //   onPress: () => navigation.navigate('BazarSync'),
+    //   allowed: isBazarUser,
+    // },
     {
       group: 'Bazar / Pameran',
       title: 'Produk & Harga',
@@ -485,7 +485,7 @@ const DashboardScreen = ({navigation}) => {
     {
       group: 'Bazar / Pameran',
       title: 'Riwayat Penjualan',
-      desc: 'Cek nota yang tersimpan di HP',
+      desc: 'Riwayat nota transaksi bazar',
       iconName: 'file-text',
       iconColor: '#E91E63',
       bgColor: '#FCE4EC',
@@ -500,6 +500,26 @@ const DashboardScreen = ({navigation}) => {
       iconColor: '#E91E63',
       bgColor: '#FCE4EC',
       onPress: () => navigation.navigate('BukuTamuBrowse'),
+      allowed: isBazarUser,
+    },
+    {
+      group: 'Bazar / Pameran',
+      title: 'Tautkan WA Bazar',
+      desc: 'Nomor WA pengirim struk (semua device)',
+      iconName: 'message-circle',
+      iconColor: '#E91E63',
+      bgColor: '#FCE4EC',
+      onPress: () => navigation.navigate('LinkWhatsapp'),
+      allowed: isBazarUser,
+    },
+    {
+      group: 'Bazar / Pameran',
+      title: 'Riwayat Kirim WA',
+      desc: 'Struk terkirim / gagal',
+      iconName: 'list',
+      iconColor: '#E91E63',
+      bgColor: '#FCE4EC',
+      onPress: () => navigation.navigate('WhatsappLog'),
       allowed: isBazarUser,
     },
     // GUDANG
@@ -616,16 +636,14 @@ const DashboardScreen = ({navigation}) => {
         !isBazarUser,
     },
     {
-      group: 'Toko',
+      group: userInfo?.cabang?.startsWith('B') ? 'Bazar / Pameran' : 'Toko',
       title: 'Stok Real Time',
       desc: 'Cek stok fisik saat ini',
       iconName: 'bar-chart-2',
       iconColor: '#0D47A1',
       bgColor: '#E3F2FD',
       onPress: () => navigation.navigate('RealTimeStock'),
-      allowed:
-        userInfo?.cabang?.startsWith('K') &&
-        (!isBazarUser || userInfo?.cabang === 'KDB'),
+      allowed: userInfo?.cabang?.startsWith('K') || isBazarUser,
     },
     // [BARU] MENU OTORISASI UNTUK USER TOKO
     {
