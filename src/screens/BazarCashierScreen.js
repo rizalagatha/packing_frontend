@@ -156,6 +156,7 @@ const CatalogCard = React.memo(({group, onPress, cardStyle}) => {
             source={{uri: imageUrl}}
             style={styles.catalogImage}
             resizeMode="cover"
+            resizeMethod="resize"
           />
         ) : (
           <Icon name="image" size={32} color="#D0D0D0" />
@@ -1363,6 +1364,7 @@ const BazarCashierScreen = ({navigation, route}) => {
                         source={{uri: item}}
                         style={slideImageStyle}
                         resizeMode="contain"
+                        resizeMethod="resize"
                       />
                     </TouchableOpacity>
                   )}
@@ -1469,6 +1471,7 @@ const BazarCashierScreen = ({navigation, route}) => {
                       source={{uri: item}}
                       style={viewerSlideStyle}
                       resizeMode="contain"
+                      resizeMethod="resize"
                     />
                   </ScrollView>
                 )}

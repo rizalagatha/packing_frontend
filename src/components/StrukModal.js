@@ -38,6 +38,7 @@ const StrukModal = ({
   onSendWa,
   isBazar = false,
   defaultHp = '',
+  onTukarBarang, // BARU — opsional, cuma dipakai Riwayat Nota Bazar
 }) => {
   const viewShotRef = useRef();
   const {userToken, userInfo} = useContext(AuthContext);
@@ -549,6 +550,13 @@ const StrukModal = ({
               <Text style={styles.btnText}>Kirim Gambar</Text>
             </TouchableOpacity>
           </View>
+
+          {onTukarBarang && (
+            <TouchableOpacity style={styles.btnTukar} onPress={onTukarBarang}>
+              <Icon name="refresh-cw" size={18} color="#1976D2" />
+              <Text style={styles.btnTukarText}>Tukar Barang</Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* MODAL PILIH PRINTER (Sama seperti sebelumnya) */}
@@ -782,6 +790,21 @@ const styles = StyleSheet.create({
     width: 380,
     alignSelf: 'center',
   },
+
+  btnTukar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginHorizontal: 15,
+    marginBottom: 15,
+    paddingVertical: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: '#1976D2',
+    backgroundColor: '#E3F2FD',
+  },
+  btnTukarText: {color: '#1976D2', fontWeight: 'bold'},
 });
 
 export default StrukModal;

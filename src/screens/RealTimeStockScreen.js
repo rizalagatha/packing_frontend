@@ -280,6 +280,7 @@ const BazarStockCard = React.memo(({item, onPress, compact}) => {
             source={{uri: imageUrl}}
             style={styles.catalogImage}
             resizeMode="cover"
+            resizeMethod="resize"
           />
         ) : (
           <Icon name="image" size={32} color="#D0D0D0" />

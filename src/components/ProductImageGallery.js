@@ -138,6 +138,7 @@ const ProductImageGallery = ({
                 source={{uri: item}}
                 style={slideStyle}
                 resizeMode="contain"
+                resizeMethod="resize"
               />
             </TouchableOpacity>
           )}
@@ -213,6 +214,7 @@ const ProductImageGallery = ({
                   source={{uri: item}}
                   style={viewerSlideStyle}
                   resizeMode="contain"
+                  resizeMethod="resize"
                 />
               </ScrollView>
             )}

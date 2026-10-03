@@ -94,6 +94,9 @@ const BarcodeScannerModal = ({
   });
 
   const renderBody = () => {
+    if (!visible) {
+      return null;
+    }
     if (!permissionChecked) {
       return <View style={styles.center} />;
     }

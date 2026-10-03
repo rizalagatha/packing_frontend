@@ -86,7 +86,7 @@ export function usePromoEngine() {
     }
   }, []);
 
-  // Bangun peta diskon per-item (kode||ukuran -> {persen, rp}) dari promo DISCOUNT (mis. PRO-2026-006)
+  // Bangun peta diskon per-item (kode||ukuran -> {persen, rp, nomor}) dari promo DISCOUNT
   const buildItemDiscountMap = useCallback(
     async (promosList, itemsList, token, levelKode) => {
       const map = new Map();
@@ -106,11 +106,37 @@ export function usePromoEngine() {
           continue;
 
         const promoItems = await fetchPromoItems(promo.pro_nomor, token);
+
+        // Tanpa daftar barang: berlaku untuk semua barang di keranjang yang lolos aturan lanjutan
+        if (promoItems.length === 0) {
+          const persen = Number(promo.pro_dispersen) || 0; // dari DB bisa string "25.00"
+          const rpTetap = Number(promo.pro_disrp) || 0;
+          if (persen <= 0 && rpTetap <= 0) continue;
+
+          for (const item of itemsList) {
+            if (!isItemEligibleForPromo(item, promo)) continue;
+            const key = `${item.kode}||${item.ukuran}`;
+            const existing = map.get(key);
+            if (!existing || persen > existing.persen) {
+              map.set(key, {
+                persen: rpTetap > 0 ? 0 : persen,
+                rp: rpTetap,
+                nomor: promo.pro_nomor,
+              });
+            }
+          }
+          continue;
+        }
+
         for (const pi of promoItems) {
           const key = `${pi.kode}||${pi.ukuran}`;
           const existing = map.get(key);
           if (!existing || pi.discPersen > existing.persen) {
-            map.set(key, {persen: pi.discPersen || 0, rp: pi.discRp || 0});
+            map.set(key, {
+              persen: Number(pi.discPersen) || 0,
+              rp: Number(pi.discRp) || 0,
+              nomor: promo.pro_nomor,
+            });
           }
         }
       }
@@ -129,11 +155,21 @@ export function usePromoEngine() {
           disc.rp > 0
             ? disc.rp
             : Math.round(((item.harga || 0) * disc.persen) / 100);
-        return {...item, diskonRp, diskonPersenPromo: disc.persen};
+        return {
+          ...item,
+          diskonRp,
+          diskonPersenPromo: disc.persen,
+          diskonPromoNomor: disc.nomor || '',
+        };
       }
       // Sebelumnya dapat diskon promo, sekarang tidak eligible lagi -> reset
-      if (item.diskonPersenPromo) {
-        return {...item, diskonRp: 0, diskonPersenPromo: 0};
+      if (item.diskonPromoNomor) {
+        return {
+          ...item,
+          diskonRp: 0,
+          diskonPersenPromo: 0,
+          diskonPromoNomor: '',
+        };
       }
       return item;
     });

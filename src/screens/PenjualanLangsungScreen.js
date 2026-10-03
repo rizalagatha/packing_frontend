@@ -53,6 +53,14 @@ if (
 const CATALOG_PAGE_SIZE = 60;
 const RETAIL_DOMAIN = 'https://retail.kaosanofficial.com';
 
+// Tanggal lokal perangkat (toISOString memakai UTC, salah antara 00:00-07:00 WIB)
+const localDateStr = () => {
+  const d = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${mm}-${dd}`;
+};
+
 const buildCatalogImageUrl = gambarUrl => {
   if (!gambarUrl) {
     return null;
@@ -121,6 +129,7 @@ const CatalogCard = React.memo(({group, onPress, cardStyle}) => {
             source={{uri: imageUrl}}
             style={styles.catalogImage}
             resizeMode="cover"
+            resizeMethod="resize"
           />
         ) : (
           <Icon name="image" size={32} color="#D0D0D0" />
@@ -208,8 +217,6 @@ const PenjualanLangsungScreen = ({navigation}) => {
   const [qrisAccount, setQrisAccount] = useState(null);
   const [rekeningSearchCaller, setRekeningSearchCaller] = useState('transfer');
 
-  const [isBazaarMode, setIsBazaarMode] = useState(false);
-
   const [isLoading, setIsLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
@@ -231,7 +238,7 @@ const PenjualanLangsungScreen = ({navigation}) => {
   const scannerInputRef = useRef(null);
 
   const totals = useMemo(() => {
-    const subTotal = items.reduce(
+    const subTotalKotor = items.reduce(
       (sum, item) => sum + item.jumlah * item.harga,
       0,
     );
@@ -239,14 +246,16 @@ const PenjualanLangsungScreen = ({navigation}) => {
       (sum, item) => sum + item.jumlah * (item.diskonRp || 0),
       0,
     );
+    const subTotal = subTotalKotor - totalDiskonItem; // sudah netto diskon item, cocok dgn jumlah totalItem per baris
     const totalDiskonFaktur = diskonFaktur;
     const totalPcs = items.reduce((sum, item) => sum + item.jumlah, 0);
 
     return {
+      subTotalKotor,
       subTotal,
       totalDiskon: totalDiskonItem,
       totalDiskonFaktur,
-      grandTotal: subTotal - totalDiskonItem - totalDiskonFaktur,
+      grandTotal: subTotal - totalDiskonFaktur,
       totalPcs,
     };
   }, [items, diskonFaktur]);
@@ -280,7 +289,7 @@ const PenjualanLangsungScreen = ({navigation}) => {
         if (custRes.data.data) {
           setCustomer(custRes.data.data);
         }
-        const today = new Date().toISOString().split('T')[0];
+        const today = localDateStr();
         await loadActivePromos(today, userToken);
       } catch (error) {
         console.log('Init data failed', error);
@@ -312,9 +321,6 @@ const PenjualanLangsungScreen = ({navigation}) => {
   ]);
 
   useEffect(() => {
-    if (itemDiscountMap.size === 0) {
-      return;
-    }
     setItems(prev => {
       const updated = applyItemDiscounts(prev, itemDiscountMap);
       const changed = updated.some((it, i) => it.diskonRp !== prev[i].diskonRp);
@@ -446,12 +452,7 @@ const PenjualanLangsungScreen = ({navigation}) => {
     } else {
       setIsLoading(true);
       try {
-        const targetCabang = isBazaarMode ? 'K01' : '';
-        const response = await scanProdukPenjualanApi(
-          barcode,
-          targetCabang,
-          userToken,
-        );
+        const response = await scanProdukPenjualanApi(barcode, '', userToken);
         const product = response.data.data;
         processAddOrIncrement(product);
       } catch (error) {
@@ -472,11 +473,9 @@ const PenjualanLangsungScreen = ({navigation}) => {
   const fetchCatalog = useCallback(async () => {
     setIsCatalogLoading(true);
     try {
-      const targetCabang = isBazaarMode ? 'K01' : undefined;
       const response = await searchProdukPenjualanApi(
         {
           q: catalogQuery,
-          cabang: targetCabang,
           offset: 0,
           limit: CATALOG_PAGE_SIZE,
         },
@@ -490,7 +489,7 @@ const PenjualanLangsungScreen = ({navigation}) => {
     } finally {
       setIsCatalogLoading(false);
     }
-  }, [catalogQuery, isBazaarMode, userToken]);
+  }, [catalogQuery, userToken]);
 
   const loadMoreCatalog = useCallback(async () => {
     if (isCatalogLoadingMore || isCatalogLoading || !catalogHasMore) {
@@ -498,11 +497,9 @@ const PenjualanLangsungScreen = ({navigation}) => {
     }
     setIsCatalogLoadingMore(true);
     try {
-      const targetCabang = isBazaarMode ? 'K01' : undefined;
       const response = await searchProdukPenjualanApi(
         {
           q: catalogQuery,
-          cabang: targetCabang,
           offset: catalogProducts.length,
           limit: CATALOG_PAGE_SIZE,
         },
@@ -518,7 +515,6 @@ const PenjualanLangsungScreen = ({navigation}) => {
     }
   }, [
     catalogQuery,
-    isBazaarMode,
     catalogProducts.length,
     isCatalogLoadingMore,
     isCatalogLoading,
@@ -616,33 +612,6 @@ const PenjualanLangsungScreen = ({navigation}) => {
     setRekeningModalVisible(false);
   };
 
-  const handleToggleMode = modeIsBazaar => {
-    if (isBazaarMode === modeIsBazaar) {
-      return;
-    }
-
-    if (items.length > 0) {
-      Alert.alert(
-        'Ganti Mode Transaksi?',
-        'Keranjang belanja saat ini akan dikosongkan. Lanjutkan?',
-        [
-          {text: 'Batal', style: 'cancel'},
-          {
-            text: 'Ya, Ganti',
-            onPress: () => {
-              setItems([]);
-              setDiskonFaktur(0);
-              setPromoApplied('');
-              setIsBazaarMode(modeIsBazaar);
-            },
-          },
-        ],
-      );
-    } else {
-      setIsBazaarMode(modeIsBazaar);
-    }
-  };
-
   const checkPromoAndPay = () => {
     if (items.length === 0) {
       return Toast.show({
@@ -735,12 +704,12 @@ const PenjualanLangsungScreen = ({navigation}) => {
     try {
       const payload = {
         header: {
-          tanggal: new Date().toISOString().split('T')[0],
+          tanggal: localDateStr(),
+          nomorPromo: [
+            ...new Set(items.map(i => i.diskonPromoNomor).filter(Boolean)),
+          ].join(','),
           customer: customer,
-          keterangan: isBazaarMode
-            ? 'Penjualan Bazaar (K01)'
-            : 'Penjualan Mobile',
-          cabang_override: isBazaarMode ? 'K01' : null,
+          keterangan: 'Penjualan Mobile',
         },
         items: items,
         payment: {
@@ -868,7 +837,11 @@ const PenjualanLangsungScreen = ({navigation}) => {
 
             {item.diskonRp > 0 && (
               <View style={styles.discBadge}>
-                <Text style={styles.discBadgeText}>-15%</Text>
+                <Text style={styles.discBadgeText}>
+                  {item.diskonPersenPromo > 0
+                    ? `-${Number(item.diskonPersenPromo)}%`
+                    : 'Promo'}
+                </Text>
               </View>
             )}
 
@@ -985,6 +958,10 @@ const PenjualanLangsungScreen = ({navigation}) => {
             )}
             onEndReached={loadMoreCatalog}
             onEndReachedThreshold={0.5}
+            removeClippedSubviews={true}
+            windowSize={10}
+            maxToRenderPerBatch={10}
+            initialNumToRender={12}
             ListFooterComponent={
               isCatalogLoadingMore ? (
                 <ActivityIndicator
@@ -1015,6 +992,8 @@ const PenjualanLangsungScreen = ({navigation}) => {
         keyExtractor={(item, idx) => `${item.kode}-${idx}`}
         contentContainerStyle={styles.cartListContent}
         ListEmptyComponent={EmptyCartState}
+        removeClippedSubviews={true}
+        windowSize={10}
       />
 
       <View style={styles.footer}>
@@ -1032,6 +1011,12 @@ const PenjualanLangsungScreen = ({navigation}) => {
             Rp {totals.subTotal.toLocaleString('id-ID')}
           </Text>
         </View>
+        {totals.totalDiskon > 0 && (
+          <Text style={styles.subTotalNote}>
+            (sudah termasuk potongan Rp{' '}
+            {totals.totalDiskon.toLocaleString('id-ID')} promo item)
+          </Text>
+        )}
         {diskonFaktur > 0 && (
           <View style={styles.totalRow}>
             <Text style={styles.totalLabelDiscount}>Diskon Promo:</Text>
@@ -1040,6 +1025,12 @@ const PenjualanLangsungScreen = ({navigation}) => {
             </Text>
           </View>
         )}
+        <View style={[styles.totalRow, styles.grandTotalRow]}>
+          <Text style={styles.grandTotalLabel}>Grand Total:</Text>
+          <Text style={styles.grandTotalValue}>
+            Rp {totals.grandTotal.toLocaleString('id-ID')}
+          </Text>
+        </View>
 
         <TouchableOpacity
           style={[styles.payButton, items.length === 0 && styles.disabledBtn]}
@@ -1053,32 +1044,6 @@ const PenjualanLangsungScreen = ({navigation}) => {
 
   return (
     <SafeAreaView style={styles.container}>
-      <View style={styles.modeContainer}>
-        <TouchableOpacity
-          style={[styles.modeBtn, !isBazaarMode && styles.modeActiveReguler]}
-          onPress={() => handleToggleMode(false)}>
-          <Icon
-            name="store"
-            size={16}
-            color={!isBazaarMode ? '#fff' : '#666'}
-          />
-          <Text
-            style={[styles.modeText, !isBazaarMode && styles.modeTextActive]}>
-            Toko Reguler
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.modeBtn, isBazaarMode && styles.modeActiveBazaar]}
-          onPress={() => handleToggleMode(true)}>
-          <Icon name="tent" size={16} color={isBazaarMode ? '#fff' : '#666'} />
-          <Text
-            style={[styles.modeText, isBazaarMode && styles.modeTextActive]}>
-            Bazaar (K01)
-          </Text>
-        </TouchableOpacity>
-      </View>
-
       <SearchModal
         visible={isRekeningModalVisible}
         onClose={() => setRekeningModalVisible(false)}
@@ -1552,28 +1517,22 @@ const styles = StyleSheet.create({
   rekeningItemName: {fontWeight: 'bold', color: '#333'},
   rekeningItemSub: {fontSize: 12, color: '#666'},
 
-  modeContainer: {
-    flexDirection: 'row',
-    backgroundColor: '#E0E0E0',
-    margin: 15,
-    marginBottom: 0,
-    borderRadius: 8,
-    padding: 3,
-  },
-  modeBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    borderRadius: 6,
-    gap: 8,
-  },
-  modeActiveReguler: {backgroundColor: '#1976D2', elevation: 2},
-  modeActiveBazaar: {backgroundColor: '#E65100', elevation: 2},
-  modeText: {fontSize: 14, fontWeight: 'bold', color: '#666'},
-  modeTextActive: {color: '#fff'},
   catalogPriceMax: {fontSize: 11, fontWeight: '600', color: '#999'},
+
+  subTotalNote: {
+    fontSize: 10,
+    color: '#2E7D32',
+    marginBottom: 6,
+    marginTop: -3,
+  },
+  grandTotalRow: {
+    marginTop: 6,
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: '#eee',
+  },
+  grandTotalLabel: {fontSize: 16, fontWeight: 'bold', color: '#333'},
+  grandTotalValue: {fontSize: 22, fontWeight: 'bold', color: '#1976D2'},
 });
 
 export default PenjualanLangsungScreen;

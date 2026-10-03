@@ -932,6 +932,13 @@ export const getBazarSalesHistoryApi = (params, token) => {
   });
 };
 
+export const getBazarSalesSummaryApi = (params, token) => {
+  return apiClient.get('/bazar/history/summary', {
+    params,
+    headers: {Authorization: `Bearer ${token}`},
+  });
+};
+
 export const getBazarSaleDetailApi = (nomor, token) => {
   return apiClient.get(`/bazar/history/${encodeURIComponent(nomor)}`, {
     headers: {Authorization: `Bearer ${token}`},
@@ -962,6 +969,13 @@ export const getStoreDirectoryApi = token => {
   return apiClient.get('/app/store-directory', {
     headers: {Authorization: `Bearer ${token}`},
     timeout: 10000,
+  });
+};
+
+export const tukarBarangBazarApi = (payload, token) => {
+  return apiClient.post('/bazar/tukar-barang', payload, {
+    headers: {Authorization: `Bearer ${token}`},
+    timeout: 15000,
   });
 };
 
