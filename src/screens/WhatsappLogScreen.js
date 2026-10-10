@@ -65,7 +65,10 @@ const WhatsappLogScreen = () => {
         </View>
         <Text style={styles.meta}>
           {new Date(item.created_at).toLocaleString('id-ID')} |{' '}
-          {item.cabang || '-'}
+          {String(item.session_key || '').startsWith('BAZAR2')
+            ? 'Nomor 2'
+            : 'Nomor 1'}{' '}
+          | {item.cabang || '-'}
           {item.user_kode ? ` | ${item.user_kode}` : ''} | {item.jenis}
         </Text>
         {item.caption ? (

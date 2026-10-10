@@ -183,6 +183,19 @@ const StrukModal = ({
     return null;
   }
 
+  // Info metode bayar: hanya tampil di layar, tidak masuk struk cetak / gambar WA
+  const payInfo = isBazar
+    ? [
+        {
+          label: 'CASH',
+          value:
+            (Number(data.header.so_cash) || 0) -
+            (Number(data.header.so_kembali) || 0),
+        },
+        {label: 'TRANSFER', value: Number(data.header.so_card) || 0},
+        {label: 'VOUCHER', value: Number(data.header.so_voucher) || 0},
+      ].filter(p => p.value > 0)
+    : [];
   // --- LOGIC PRINTER ---
   const requestBluetoothPermission = async () => {
     if (Platform.OS === 'android') {
@@ -505,6 +518,20 @@ const StrukModal = ({
               </View>
             </ViewShot>
 
+            {payInfo.length > 0 && (
+              <View style={styles.payInfoBox}>
+                <Text style={styles.payInfoTitle}>Metode Pembayaran</Text>
+                {payInfo.map(p => (
+                  <View key={p.label} style={styles.payInfoRow}>
+                    <Text style={styles.payInfoLabel}>{p.label}</Text>
+                    <Text style={styles.payInfoValue}>
+                      {formatRupiah(p.value)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            )}
+
             <View style={styles.waInputContainer}>
               <Text style={styles.waLabel}>Kirim Struk WhatsApp:</Text>
               <View style={styles.inputBox}>
@@ -805,6 +832,23 @@ const styles = StyleSheet.create({
     backgroundColor: '#E3F2FD',
   },
   btnTukarText: {color: '#1976D2', fontWeight: 'bold'},
+
+  payInfoBox: {
+    backgroundColor: '#FCE4EC',
+    padding: 12,
+    borderRadius: 8,
+    marginBottom: 10,
+    gap: 4,
+  },
+  payInfoTitle: {
+    fontSize: 12,
+    fontWeight: 'bold',
+    color: '#C2185B',
+    marginBottom: 2,
+  },
+  payInfoRow: {flexDirection: 'row', justifyContent: 'space-between'},
+  payInfoLabel: {fontSize: 12, color: '#666', fontWeight: 'bold'},
+  payInfoValue: {fontSize: 12, color: '#333', fontWeight: 'bold'},
 });
 
 export default StrukModal;

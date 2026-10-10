@@ -323,35 +323,37 @@ export const searchSpkByBarcodeApi = (barcode, token) => {
 };
 
 // --- WhatsApp ---
-export const getWhatsappQrApi = token => {
+export const getWhatsappQrApi = (token, slot) => {
   return apiClient.get('/whatsapp/qr', {
+    params: {slot},
     headers: {Authorization: `Bearer ${token}`},
-    timeout: 35000,
   });
 };
 
-export const deleteWhatsappSessionApi = token => {
+export const deleteWhatsappSessionApi = (token, slot) => {
   return apiClient.delete('/whatsapp/session', {
+    params: {slot},
     headers: {Authorization: `Bearer ${token}`},
   });
 };
 
-export const getWhatsappStatusApi = token => {
+export const getWhatsappStatusApi = (token, slot) => {
   return apiClient.get('/whatsapp/status', {
+    params: {slot},
     headers: {Authorization: `Bearer ${token}`},
-    timeout: 10000,
+  });
+};
+
+export const getWhatsappActivityApi = (token, slot) => {
+  return apiClient.get('/whatsapp/activity', {
+    params: {slot},
+    headers: {Authorization: `Bearer ${token}`},
   });
 };
 
 export const getWhatsappLogApi = (params, token) => {
   return apiClient.get('/whatsapp/log', {
     params,
-    headers: {Authorization: `Bearer ${token}`},
-  });
-};
-
-export const getWhatsappActivityApi = token => {
-  return apiClient.get('/whatsapp/activity', {
     headers: {Authorization: `Bearer ${token}`},
   });
 };
@@ -963,6 +965,13 @@ export const getBazarPromoDiscountsApi = (barcodes, token) => {
     {barcodes},
     {headers: {Authorization: `Bearer ${token}`}, timeout: 10000},
   );
+};
+
+export const getBazarHistoryKasirApi = (params, token) => {
+  return apiClient.get('/bazar/history/kasir', {
+    params, // { startDate, endDate }
+    headers: {Authorization: `Bearer ${token}`},
+  });
 };
 
 export const getStoreDirectoryApi = token => {

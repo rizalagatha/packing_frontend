@@ -23,6 +23,11 @@ import {useResponsive} from '../hooks/useResponsive';
 import Toast from 'react-native-toast-message';
 import Icon from 'react-native-vector-icons/Feather';
 
+const SLOTS = [
+  {key: 'BAZAR', label: 'Nomor 1'},
+  {key: 'BAZAR2', label: 'Nomor 2'},
+];
+
 const LinkWhatsappScreen = () => {
   const {userToken} = useContext(AuthContext);
 
@@ -38,20 +43,22 @@ const LinkWhatsappScreen = () => {
   const [isChecking, setIsChecking] = useState(true); // Loading awal saat masuk layar
   const [isActionLoading, setIsActionLoading] = useState(false); // Loading saat klik tombol
 
+  const [slot, setSlot] = useState('BAZAR');
+
   // --- 1. Cek Status Sesi ---
   const loadActivity = useCallback(async () => {
     try {
-      const response = await getWhatsappActivityApi(userToken);
+      const response = await getWhatsappActivityApi(userToken, slot);
       setActivity(response.data.data);
     } catch (error) {
       console.log('Load Activity Error:', error);
     }
-  }, [userToken]);
+  }, [userToken, slot]);
 
   const checkSession = useCallback(async () => {
     setIsChecking(true);
     try {
-      const response = await getWhatsappStatusApi(userToken);
+      const response = await getWhatsappStatusApi(userToken, slot);
       const {status, info, shared} = response.data.data;
 
       setSessionStatus(status);
@@ -68,7 +75,7 @@ const LinkWhatsappScreen = () => {
       setIsChecking(false);
     }
     loadActivity();
-  }, [userToken, loadActivity]);
+  }, [userToken, slot, loadActivity]);
 
   useEffect(() => {
     checkSession();
@@ -80,7 +87,7 @@ const LinkWhatsappScreen = () => {
     }
     const timer = setInterval(async () => {
       try {
-        const response = await getWhatsappStatusApi(userToken);
+        const response = await getWhatsappStatusApi(userToken, slot);
         const {status, info, shared} = response.data.data;
         if (status === 'CONNECTED') {
           setSessionStatus(status);
@@ -99,14 +106,14 @@ const LinkWhatsappScreen = () => {
       }
     }, 4000);
     return () => clearInterval(timer);
-  }, [qrCode, userToken, loadActivity]);
+  }, [qrCode, userToken, slot, loadActivity]);
 
   // --- 2. Generate QR Code ---
   const handleGetQr = async () => {
     setIsActionLoading(true);
     setQrCode('');
     try {
-      const response = await getWhatsappQrApi(userToken);
+      const response = await getWhatsappQrApi(userToken, slot);
       if (response.data?.data?.qr) {
         setQrCode(response.data.data.qr);
         setSessionStatus('DISCONNECTED');
@@ -138,7 +145,7 @@ const LinkWhatsappScreen = () => {
           onPress: async () => {
             setIsActionLoading(true);
             try {
-              await deleteWhatsappSessionApi(userToken);
+              await deleteWhatsappSessionApi(userToken, slot);
               setQrCode('');
               setSessionStatus('DISCONNECTED');
               setSessionInfo(null);
@@ -173,6 +180,41 @@ const LinkWhatsappScreen = () => {
       hour: '2-digit',
       minute: '2-digit',
     });
+  };
+
+  const handleSelectSlot = key => {
+    if (key === slot) {
+      return;
+    }
+    setQrCode('');
+    setSessionInfo(null);
+    setActivity(null);
+    setSessionStatus('DISCONNECTED');
+    setSlot(key);
+  };
+
+  const renderSlotTabs = () => {
+    if (!isShared) {
+      return null;
+    }
+    return (
+      <View style={styles.slotTabs}>
+        {SLOTS.map(item => (
+          <TouchableOpacity
+            key={item.key}
+            style={[styles.slotTab, slot === item.key && styles.slotTabActive]}
+            onPress={() => handleSelectSlot(item.key)}>
+            <Text
+              style={[
+                styles.slotTabText,
+                slot === item.key && styles.slotTabTextActive,
+              ]}>
+              {item.label}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+    );
   };
 
   const renderActivity = () => {
@@ -399,6 +441,7 @@ const LinkWhatsappScreen = () => {
             style={styles.tabletLeftPane}
             contentContainerStyle={styles.tabletLeftScroll}
             refreshControl={refreshControl}>
+            {renderSlotTabs()}
             {renderContent()}
           </ScrollView>
           <ScrollView
@@ -411,6 +454,7 @@ const LinkWhatsappScreen = () => {
         <ScrollView
           contentContainerStyle={styles.content}
           refreshControl={refreshControl}>
+          {renderSlotTabs()}
           {renderContent()}
           {renderActivity()}
         </ScrollView>
@@ -542,7 +586,17 @@ const styles = StyleSheet.create({
     color: '#1976D2',
     fontWeight: 'bold',
   },
-
+  slotTabs: {flexDirection: 'row', gap: 8, marginBottom: 16, width: '100%'},
+  slotTab: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#ECEFF1',
+    alignItems: 'center',
+  },
+  slotTabActive: {backgroundColor: '#D32F2F'},
+  slotTabText: {fontWeight: '600', color: '#546E7A'},
+  slotTabTextActive: {color: '#FFFFFF'},
   tabletRow: {flex: 1, flexDirection: 'row'},
   tabletLeftPane: {
     flex: 4,

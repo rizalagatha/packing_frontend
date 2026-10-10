@@ -3,12 +3,12 @@ import {
   View,
   Text,
   FlatList,
+  ScrollView,
   StyleSheet,
   SafeAreaView,
   TouchableOpacity,
   RefreshControl,
   ActivityIndicator,
-  TextInput,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Feather';
 import Toast from 'react-native-toast-message';
@@ -18,8 +18,18 @@ import {
   getBazarSalesHistoryApi,
   getBazarSaleDetailApi,
   getBazarSalesSummaryApi,
+  getBazarHistoryKasirApi,
 } from '../api/ApiService';
 import TukarBarangModal from '../components/TukarBarangModal';
+import DatePicker from 'react-native-date-picker';
+
+const EMPTY_SUMMARY = {
+  jumlahNota: 0,
+  totalNominal: 0,
+  cash: 0,
+  transfer: 0,
+  voucher: 0,
+};
 
 const BazarSalesHistoryScreen = ({navigation}) => {
   const {userToken} = useContext(AuthContext);
@@ -35,6 +45,28 @@ const BazarSalesHistoryScreen = ({navigation}) => {
     const pad = n => String(n).padStart(2, '0');
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   };
+  const rp = n => `Rp ${(Number(n) || 0).toLocaleString('id-ID')}`;
+  const parseDate = s => {
+    const [y, m, d] = s.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  };
+
+  const onConfirmDate = selected => {
+    const target = pickerTarget;
+    setPickerTarget(null);
+    const picked = fmt(selected);
+    if (target === 'start') {
+      setStartDate(picked);
+      if (picked > endDate) {
+        setEndDate(picked);
+      }
+    } else {
+      setEndDate(picked);
+      if (picked < startDate) {
+        setStartDate(picked);
+      }
+    }
+  };
   const today = new Date();
   const weekAgo = new Date(today.getTime() - 6 * 24 * 60 * 60 * 1000);
 
@@ -45,25 +77,30 @@ const BazarSalesHistoryScreen = ({navigation}) => {
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
 
-  const [summary, setSummary] = useState({jumlahNota: 0, totalNominal: 0});
+  const [summary, setSummary] = useState(EMPTY_SUMMARY);
+  const [showPayment, setShowPayment] = useState(false);
+
+  const [kasir, setKasir] = useState('');
+  const [kasirList, setKasirList] = useState([]);
+  const [pickerTarget, setPickerTarget] = useState(null); // 'start' | 'end' | null
 
   const loadSummary = useCallback(async () => {
     try {
       const res = await getBazarSalesSummaryApi(
-        {startDate, endDate},
+        {startDate, endDate, kasir},
         userToken,
       );
-      setSummary(res.data.data || {jumlahNota: 0, totalNominal: 0});
+      setSummary({...EMPTY_SUMMARY, ...(res.data.data || {})});
     } catch (e) {
       // rekap gagal dimuat tidak fatal, daftar nota tetap tampil
     }
-  }, [startDate, endDate, userToken]);
+  }, [startDate, endDate, kasir, userToken]);
 
   const loadHistory = useCallback(async () => {
     setIsLoading(true);
     try {
       const res = await getBazarSalesHistoryApi(
-        {startDate, endDate, offset: 0, limit: PAGE_SIZE},
+        {startDate, endDate, kasir, offset: 0, limit: PAGE_SIZE},
         userToken,
       );
       setHistory(res.data.data || []);
@@ -79,7 +116,7 @@ const BazarSalesHistoryScreen = ({navigation}) => {
       setRefreshing(false);
     }
     loadSummary();
-  }, [userToken, startDate, endDate, loadSummary]);
+  }, [userToken, startDate, endDate, kasir, loadSummary]);
 
   const loadMore = useCallback(async () => {
     if (isLoadingMore || !hasMore) {
@@ -88,7 +125,7 @@ const BazarSalesHistoryScreen = ({navigation}) => {
     setIsLoadingMore(true);
     try {
       const res = await getBazarSalesHistoryApi(
-        {startDate, endDate, offset: history.length, limit: PAGE_SIZE},
+        {startDate, endDate, kasir, offset: history.length, limit: PAGE_SIZE},
         userToken,
       );
       setHistory(prev => [...prev, ...(res.data.data || [])]);
@@ -98,11 +135,25 @@ const BazarSalesHistoryScreen = ({navigation}) => {
     } finally {
       setIsLoadingMore(false);
     }
-  }, [startDate, endDate, history.length, userToken, isLoadingMore, hasMore]);
+  }, [
+    startDate,
+    endDate,
+    kasir,
+    history.length,
+    userToken,
+    isLoadingMore,
+    hasMore,
+  ]);
 
   useEffect(() => {
     loadHistory();
   }, [loadHistory]);
+
+  useEffect(() => {
+    getBazarHistoryKasirApi({startDate, endDate}, userToken)
+      .then(res => setKasirList(res.data.data || []))
+      .catch(() => {});
+  }, [startDate, endDate, userToken]);
 
   const handleOpenDetail = async soNomor => {
     if (isOpening) {
@@ -140,6 +191,11 @@ const BazarSalesHistoryScreen = ({navigation}) => {
   const renderItem = ({item}) => {
     const lainnya =
       item.jml_jenis > 1 ? ` dan ${item.jml_jenis - 1} lainnya` : '';
+    const payRows = [
+      {label: 'Tunai', value: item.pay_cash},
+      {label: 'Transfer', value: item.pay_transfer},
+      {label: 'Voucher', value: item.pay_voucher},
+    ].filter(p => p.value > 0);
     return (
       <TouchableOpacity
         style={styles.card}
@@ -164,17 +220,14 @@ const BazarSalesHistoryScreen = ({navigation}) => {
           Customer: {item.cus_nama || item.so_customer}
           {item.so_hp ? ` | ${item.so_hp}` : ''}
         </Text>
+        {payRows.map(p => (
+          <Text key={p.label} style={styles.payLine}>
+            {p.label} : {rp(p.value)}
+          </Text>
+        ))}
       </TouchableOpacity>
     );
   };
-
-  if (isLoading) {
-    return (
-      <SafeAreaView style={styles.container}>
-        <ActivityIndicator size="large" color="#E91E63" style={styles.loader} />
-      </SafeAreaView>
-    );
-  }
 
   return (
     <SafeAreaView style={styles.container}>
@@ -182,24 +235,24 @@ const BazarSalesHistoryScreen = ({navigation}) => {
         <View style={styles.dateRow}>
           <View style={styles.dateField}>
             <Text style={styles.dateLabel}>Dari</Text>
-            <TextInput
-              style={styles.dateInput}
-              value={startDate}
-              onChangeText={setStartDate}
-              placeholder="YYYY-MM-DD"
-            />
+            <TouchableOpacity
+              style={styles.dateBtn}
+              onPress={() => setPickerTarget('start')}>
+              <Text style={styles.dateText}>{startDate}</Text>
+              <Icon name="calendar" size={14} color="#999" />
+            </TouchableOpacity>
           </View>
           <View style={styles.dateField}>
             <Text style={styles.dateLabel}>Sampai</Text>
-            <TextInput
-              style={styles.dateInput}
-              value={endDate}
-              onChangeText={setEndDate}
-              placeholder="YYYY-MM-DD"
-            />
+            <TouchableOpacity
+              style={styles.dateBtn}
+              onPress={() => setPickerTarget('end')}>
+              <Text style={styles.dateText}>{endDate}</Text>
+              <Icon name="calendar" size={14} color="#999" />
+            </TouchableOpacity>
           </View>
           <TouchableOpacity style={styles.btnApply} onPress={loadHistory}>
-            <Icon name="search" size={16} color="#fff" />
+            <Icon name="refresh-cw" size={16} color="#fff" />
           </TouchableOpacity>
         </View>
 
@@ -221,12 +274,54 @@ const BazarSalesHistoryScreen = ({navigation}) => {
           </TouchableOpacity>
         </View>
 
-        <View style={styles.rekapRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.kasirRow}>
+          {['', ...kasirList].map(k => (
+            <TouchableOpacity
+              key={k || 'semua'}
+              style={[styles.chip, kasir === k && styles.chipActive]}
+              onPress={() => setKasir(k)}>
+              <Text
+                style={[styles.chipText, kasir === k && styles.chipTextActive]}>
+                {k || 'Semua Kasir'}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
+
+        <TouchableOpacity
+          style={styles.rekapRow}
+          activeOpacity={0.7}
+          onPress={() => setShowPayment(v => !v)}>
           <Text style={styles.rekapText}>{summary.jumlahNota} Nota</Text>
-          <Text style={styles.rekapTotal}>
-            Rp {summary.totalNominal.toLocaleString('id-ID')}
-          </Text>
-        </View>
+          <View style={styles.rekapTotalWrap}>
+            <Text style={styles.rekapTotal}>{rp(summary.totalNominal)}</Text>
+            <Icon
+              name={showPayment ? 'chevron-up' : 'chevron-down'}
+              size={16}
+              color="#E91E63"
+            />
+          </View>
+        </TouchableOpacity>
+
+        {showPayment && (
+          <View style={styles.payBox}>
+            <View style={styles.payRow}>
+              <Text style={styles.payLabel}>CASH</Text>
+              <Text style={styles.payValue}>{rp(summary.cash)}</Text>
+            </View>
+            <View style={styles.payRow}>
+              <Text style={styles.payLabel}>TRANSFER</Text>
+              <Text style={styles.payValue}>{rp(summary.transfer)}</Text>
+            </View>
+            <View style={styles.payRow}>
+              <Text style={styles.payLabel}>VOUCHER</Text>
+              <Text style={styles.payValue}>{rp(summary.voucher)}</Text>
+            </View>
+          </View>
+        )}
       </View>
 
       <FlatList
@@ -256,21 +351,29 @@ const BazarSalesHistoryScreen = ({navigation}) => {
         }
         // --- INI BAGIAN EMPTY STATE ---
         ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            <View style={styles.iconCircle}>
-              <Icon name="shopping-bag" size={50} color="#E91E63" />
+          isLoading ? (
+            <ActivityIndicator
+              size="large"
+              color="#E91E63"
+              style={styles.loader}
+            />
+          ) : (
+            <View style={styles.emptyContainer}>
+              <View style={styles.iconCircle}>
+                <Icon name="shopping-bag" size={50} color="#E91E63" />
+              </View>
+              <Text style={styles.emptyTitle}>Belum Ada Nota</Text>
+              <Text style={styles.emptySub}>
+                Transaksi yang Anda simpan di HP ini akan muncul di sini sebelum
+                di-upload.
+              </Text>
+              <TouchableOpacity
+                style={styles.btnGoToCashier}
+                onPress={() => navigation.navigate('BazarCashier')}>
+                <Text style={styles.btnText}>BUKA KASIR</Text>
+              </TouchableOpacity>
             </View>
-            <Text style={styles.emptyTitle}>Belum Ada Nota</Text>
-            <Text style={styles.emptySub}>
-              Transaksi yang Anda simpan di HP ini akan muncul di sini sebelum
-              di-upload.
-            </Text>
-            <TouchableOpacity
-              style={styles.btnGoToCashier}
-              onPress={() => navigation.navigate('BazarCashier')}>
-              <Text style={styles.btnText}>BUKA KASIR</Text>
-            </TouchableOpacity>
-          </View>
+          )
         }
       />
       <StrukModal
@@ -312,6 +415,20 @@ const BazarSalesHistoryScreen = ({navigation}) => {
           setIsModalVisible(true); // buka ulang struk dengan data terbaru
           loadHistory();
         }}
+      />
+
+      <DatePicker
+        modal
+        open={pickerTarget !== null}
+        date={parseDate(pickerTarget === 'end' ? endDate : startDate)}
+        mode="date"
+        locale="id"
+        title={pickerTarget === 'end' ? 'Sampai tanggal' : 'Dari tanggal'}
+        confirmText="Pilih"
+        cancelText="Batal"
+        maximumDate={new Date()}
+        onConfirm={onConfirmDate}
+        onCancel={() => setPickerTarget(null)}
       />
     </SafeAreaView>
   );
@@ -450,6 +567,41 @@ const styles = StyleSheet.create({
   footerLoading: {marginVertical: 16},
 
   itemRingkas: {fontSize: 12, color: '#555', marginTop: 4, fontStyle: 'italic'},
+
+  rekapTotalWrap: {flexDirection: 'row', alignItems: 'center', gap: 6},
+  payBox: {
+    marginTop: 8,
+    padding: 10,
+    borderRadius: 8,
+    backgroundColor: '#FCE4EC',
+    gap: 6,
+  },
+  payRow: {flexDirection: 'row', justifyContent: 'space-between'},
+  payLabel: {fontSize: 12, color: '#666', fontWeight: 'bold'},
+  payValue: {fontSize: 12, color: '#333', fontWeight: 'bold'},
+  payLine: {fontSize: 12, color: '#333', fontWeight: 'bold', marginTop: 2},
+  dateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderColor: '#DDD',
+    borderRadius: 8,
+    height: 38,
+    paddingHorizontal: 10,
+  },
+  dateText: {fontSize: 12, color: '#333'},
+  kasirRow: {marginTop: 10},
+  chip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 15,
+    backgroundColor: '#F0F2F5',
+    marginRight: 8,
+  },
+  chipActive: {backgroundColor: '#E91E63'},
+  chipText: {fontSize: 11, fontWeight: 'bold', color: '#666'},
+  chipTextActive: {color: '#fff'},
 });
 
 export default BazarSalesHistoryScreen;
