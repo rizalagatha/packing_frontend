@@ -70,12 +70,6 @@ const AnimatedPriorityWrapper = ({isPriorityAuto, children}) => {
     outputRange: ['#FF3D00', '#FFD600'],
   });
 
-  // Interpolasi ketebalan bayangan (Glow)
-  const shadowRadiusAnim = glowAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [2, 8],
-  });
-
   // Interpolasi background overlay agar ikutan "bernapas"
   const bgOpacityAnim = glowAnim.interpolate({
     inputRange: [0, 1],
@@ -95,11 +89,8 @@ const AnimatedPriorityWrapper = ({isPriorityAuto, children}) => {
       <Animated.View
         style={[
           StyleSheet.absoluteFillObject,
-          {
-            backgroundColor: '#FF3D00',
-            opacity: bgOpacityAnim,
-            // borderRadius dihapus agar full kotak menempel ke ujung
-          },
+          styles.priorityOverlay,
+          {opacity: bgOpacityAnim},
         ]}
       />
       {children}
@@ -311,43 +302,89 @@ const PackingListScreen = ({navigation, route}) => {
 
     setIsScanningPack(true);
     try {
-      const response = await getItemsFromPackingApi(packNomor, userToken);
+      const exclude = items
+        .filter(i => i.unitSerial)
+        .map(i => i.unitSerial)
+        .join(',');
+      const response = await getItemsFromPackingApi(
+        packNomor,
+        userToken,
+        exclude,
+      );
       const newUnits = response.data.data; // sekarang array per-unit fisik
 
       if (!newUnits || newUnits.length === 0) {
         throw new Error('Data packing kosong.');
       }
       setItems(prevItems => {
-        // dedup: unit pakai unitSerial, legacy pakai kombinasi kode+ukuran+pack
-        const existingKeys = new Set(
-          prevItems.map(
-            i => i.unitSerial || `LEGACY_${i.kode}_${i.ukuran}_${i.spk || ''}`,
-          ),
-        );
+        const merged = [...prevItems];
+        const fresh = [];
 
-        const additions = newUnits
-          .filter(u => {
-            const key =
-              u.unitSerial || `LEGACY_${u.kode}_${u.ukuran}_${u.spk || ''}`;
-            return !existingKeys.has(key);
-          })
-          .map(u => {
-            const key =
-              u.unitSerial || `LEGACY_${u.kode}_${u.ukuran}_${packNomor}`;
-            return {
-              id: key, // unik walau unitSerial null
-              unitSerial: u.unitSerial,
-              kode: u.kode,
-              nama: u.nama,
-              ukuran: u.ukuran,
-              spk: u.spk,
-              barcode: u.barcode,
-              jumlah: u.jumlah || 1, // <-- FIX: ambil dari backend, bukan hardcode
-              minta: 0,
-              keterangan: u.keterangan || `From ${packNomor}`,
+        newUnits.forEach(u => {
+          const qty = u.jumlah || 1;
+
+          // Unit berserial: satu baris per unit, dedup per serial
+          if (u.unitSerial) {
+            const dup =
+              merged.some(i => i.unitSerial === u.unitSerial) ||
+              fresh.some(i => i.unitSerial === u.unitSerial);
+            if (!dup) {
+              fresh.push({
+                id: u.unitSerial,
+                unitSerial: u.unitSerial,
+                kode: u.kode,
+                nama: u.nama,
+                ukuran: u.ukuran,
+                spk: u.spk,
+                barcode: u.barcode,
+                jumlah: qty,
+                minta: 0,
+                keterangan: u.keterangan || `From ${packNomor}`,
+              });
+            }
+            return;
+          }
+
+          // Legacy (tanpa serial): gabung per kode + ukuran + spk, qty dijumlahkan
+          const isSameRow = row =>
+            !row.unitSerial &&
+            row.kode === u.kode &&
+            row.ukuran === u.ukuran &&
+            (row.spk || '') === (u.spk || '');
+
+          const idxMerged = merged.findIndex(isSameRow);
+          if (idxMerged >= 0) {
+            merged[idxMerged] = {
+              ...merged[idxMerged],
+              jumlah: merged[idxMerged].jumlah + qty,
             };
+            return;
+          }
+
+          const idxFresh = fresh.findIndex(isSameRow);
+          if (idxFresh >= 0) {
+            fresh[idxFresh] = {
+              ...fresh[idxFresh],
+              jumlah: fresh[idxFresh].jumlah + qty,
+            };
+            return;
+          }
+
+          fresh.push({
+            id: `LEGACY_${u.kode}_${u.ukuran}_${u.spk || ''}`,
+            unitSerial: null,
+            kode: u.kode,
+            nama: u.nama,
+            ukuran: u.ukuran,
+            spk: u.spk,
+            barcode: u.barcode,
+            jumlah: qty,
+            minta: 0,
+            keterangan: u.keterangan || `From ${packNomor}`,
           });
-        return [...additions, ...prevItems];
+        });
+
+        return [...fresh, ...merged];
       });
 
       setScannedPacks(prev => new Set(prev).add(packNomor));
@@ -378,7 +415,7 @@ const PackingListScreen = ({navigation, route}) => {
       Toast.show({
         type: 'info',
         text1: 'Sudah Discan',
-        text2: `Unit ini sudah ada di daftar.`,
+        text2: 'Unit ini sudah ada di daftar.',
       });
       playSound('error');
       return;
@@ -602,14 +639,14 @@ const PackingListScreen = ({navigation, route}) => {
           isLastScanned && styles.itemCardLastScanned,
         ]}>
         <View style={styles.itemHeader}>
-          <View style={{flex: 1}}>
+          <View style={styles.flex1}>
             <Text style={styles.itemName}>{item.nama}</Text>
             <View style={styles.rowInfo}>
               <View style={styles.badge}>
                 <Text style={styles.badgeText}>{item.kode}</Text>
               </View>
-              <View style={[styles.badge, {backgroundColor: '#FFF3E0'}]}>
-                <Text style={[styles.badgeText, {color: '#E65100'}]}>
+              <View style={[styles.badge, styles.badgeSize]}>
+                <Text style={[styles.badgeText, styles.badgeSizeText]}>
                   {item.ukuran}
                 </Text>
               </View>
@@ -620,7 +657,7 @@ const PackingListScreen = ({navigation, route}) => {
           </View>
           <TouchableOpacity
             onPress={() => deleteItem(item.id)}
-            style={{padding: 5}}>
+            style={styles.deleteBtn}>
             <Icon name="x" size={18} color="#999" />
           </TouchableOpacity>
         </View>
@@ -628,17 +665,11 @@ const PackingListScreen = ({navigation, route}) => {
         <View style={styles.itemFooter}>
           <View>
             <Text style={styles.label}>
-              Stok DC:{' '}
-              <Text style={{fontWeight: 'bold', color: '#333'}}>
-                {item.stok}
-              </Text>
+              Stok DC: <Text style={styles.boldValue}>{item.stok}</Text>
             </Text>
             {header.permintaan ? (
               <Text style={styles.label}>
-                Minta:{' '}
-                <Text style={{fontWeight: 'bold', color: '#333'}}>
-                  {item.minta}
-                </Text>
+                Minta: <Text style={styles.boldValue}>{item.minta}</Text>
               </Text>
             ) : null}
           </View>
@@ -664,7 +695,6 @@ const PackingListScreen = ({navigation, route}) => {
           </View>
         </View>
 
-        {/* Warning jika melebihi stok (jika stok valid > 0) */}
         {item.jumlah > item.stok && (
           <Text style={styles.warningText}>
             ⚠️ Jumlah melebihi stok gudang!
@@ -703,12 +733,25 @@ const PackingListScreen = ({navigation, route}) => {
               }
         }
         renderListItem={item => {
-          // --- [LOGIKA PRIORITAS OTOMATIS] ---
+          const isAuto = item.otomatis === 'Y' || item.otomatis === '1';
           const isPriorityAuto =
-            (item.otomatis === 'Y' || item.otomatis === '1') &&
+            isAuto &&
             String(item.keterangan || '')
               .toUpperCase()
               .includes('PRIORITAS');
+
+          let badgeStyle = styles.badgeManual;
+          let badgeTextStyle = styles.badgeTextManual;
+          let badgeLabel = 'MANUAL';
+          if (isPriorityAuto) {
+            badgeStyle = styles.badgePriority;
+            badgeTextStyle = styles.badgeTextPriority;
+            badgeLabel = 'PRIORITAS AUTO';
+          } else if (isAuto) {
+            badgeStyle = styles.badgeAuto;
+            badgeTextStyle = styles.badgeTextAuto;
+            badgeLabel = 'AUTO';
+          }
 
           return (
             <AnimatedPriorityWrapper isPriorityAuto={isPriorityAuto}>
@@ -723,47 +766,17 @@ const PackingListScreen = ({navigation, route}) => {
                 </>
               ) : (
                 <View>
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                    }}>
+                  <View style={styles.searchRowHeader}>
                     <Text
                       style={[
                         styles.itemKode,
-                        isPriorityAuto && {color: '#E65100'},
+                        isPriorityAuto && styles.itemKodePriority,
                       ]}>
                       {item.nomor}
                     </Text>
-
-                    <View
-                      style={[
-                        styles.badge,
-                        {
-                          backgroundColor: isPriorityAuto
-                            ? '#FF3D00'
-                            : item.otomatis === 'Y' || item.otomatis === '1'
-                            ? '#E8F5E9'
-                            : '#E3F2FD',
-                        },
-                      ]}>
-                      <Text
-                        style={[
-                          styles.badgeText,
-                          {
-                            color: isPriorityAuto
-                              ? '#FFF'
-                              : item.otomatis === 'Y' || item.otomatis === '1'
-                              ? '#2E7D32'
-                              : '#1565C0',
-                          },
-                        ]}>
-                        {isPriorityAuto
-                          ? 'PRIORITAS AUTO'
-                          : item.otomatis === 'Y' || item.otomatis === '1'
-                          ? 'AUTO'
-                          : 'MANUAL'}
+                    <View style={[styles.badge, badgeStyle]}>
+                      <Text style={[styles.badgeText, badgeTextStyle]}>
+                        {badgeLabel}
                       </Text>
                     </View>
                   </View>
@@ -771,22 +784,13 @@ const PackingListScreen = ({navigation, route}) => {
                   <Text style={styles.itemNama}>
                     Tgl: {item.tanggal ? item.tanggal.split('T')[0] : '-'}
                   </Text>
-                  <Text
-                    style={[
-                      styles.itemNama,
-                      {fontSize: 11, color: '#999', marginTop: 2},
-                    ]}>
+                  <Text style={[styles.itemNama, styles.searchDate]}>
                     Dibuat: {item.date_create || '-'}
                   </Text>
                   <Text
                     style={[
-                      {
-                        fontSize: 12,
-                        fontStyle: 'italic',
-                        color: '#666',
-                        marginTop: 4,
-                      },
-                      isPriorityAuto && {color: '#BF360C', fontWeight: 'bold'},
+                      styles.searchKet,
+                      isPriorityAuto && styles.searchKetPriority,
                     ]}>
                     {item.keterangan || 'Tanpa Keterangan'}
                   </Text>
@@ -860,7 +864,7 @@ const PackingListScreen = ({navigation, route}) => {
 
         <View style={styles.row}>
           <TouchableOpacity
-            style={[styles.inputBox, {flex: 1, marginRight: 8}]}
+            style={[styles.inputBox, styles.storeInput]}
             onPress={() => {
               setSearchMode('STORE');
               setIsSearchVisible(true);
@@ -870,7 +874,7 @@ const PackingListScreen = ({navigation, route}) => {
             <Text
               style={[
                 styles.valueInput,
-                !header.store.kode && {color: '#999'},
+                !header.store.kode && styles.placeholderValue,
               ]}>
               {header.store.nama || 'Pilih Store...'}
             </Text>
@@ -879,7 +883,7 @@ const PackingListScreen = ({navigation, route}) => {
           {/* INPUT NO PERMINTAAN: Hanya muncul jika Mode = Barang */}
           {scanMode === 'barang' && (
             <TouchableOpacity
-              style={[styles.inputBox, {flex: 0.8}]}
+              style={[styles.inputBox, styles.permintaanInput]}
               onPress={() => {
                 if (!header.store.kode) {
                   return Toast.show({type: 'error', text1: 'Pilih Store Dulu'});
@@ -892,7 +896,7 @@ const PackingListScreen = ({navigation, route}) => {
               <Text
                 style={[
                   styles.valueInput,
-                  !header.permintaan && {color: '#999'},
+                  !header.permintaan && styles.placeholderValue,
                 ]}
                 numberOfLines={1}>
                 {header.permintaan || 'Load...'}
@@ -906,7 +910,7 @@ const PackingListScreen = ({navigation, route}) => {
             name={scanMode === 'packing' ? 'package' : 'maximize'}
             size={20}
             color="#666"
-            style={{marginRight: 10}}
+            style={styles.scanIcon}
           />
           <TextInput
             ref={scannerInputRef}
@@ -926,7 +930,7 @@ const PackingListScreen = ({navigation, route}) => {
           {barcodeInput.length > 0 && (
             <TouchableOpacity
               onPress={() => setBarcodeInput('')}
-              style={{padding: 5}}>
+              style={styles.deleteBtn}>
               <Icon name="x" size={18} color="#999" />
             </TouchableOpacity>
           )}
@@ -937,11 +941,11 @@ const PackingListScreen = ({navigation, route}) => {
         data={items}
         keyExtractor={item => item.id}
         renderItem={renderItem}
-        contentContainerStyle={{padding: 16, paddingBottom: 100}}
+        contentContainerStyle={styles.listContent}
         ListEmptyComponent={
           <View style={styles.emptyState}>
             <Icon name="layers" size={48} color="#DDD" />
-            <Text style={{color: '#999', marginTop: 10}}>
+            <Text style={styles.emptyText}>
               {scanMode === 'packing'
                 ? 'Scan Kardus Packing dari Produksi'
                 : 'Load Permintaan lalu Scan Barang'}
@@ -951,33 +955,14 @@ const PackingListScreen = ({navigation, route}) => {
       />
 
       <View style={styles.footer}>
-        <View style={{flex: 1}}>
-          <Text style={{fontSize: 11, color: '#666'}}>Total Scan / Minta</Text>
-          <View style={{flexDirection: 'row', alignItems: 'flex-end'}}>
-            <Text style={{fontSize: 20, fontWeight: 'bold', color: '#1976D2'}}>
-              {totalScan}
-            </Text>
+        <View style={styles.footerLeft}>
+          <Text style={styles.footerLabel}>Total Scan / Minta</Text>
+          <View style={styles.footerRow}>
+            <Text style={styles.totalScanText}>{totalScan}</Text>
             {totalMinta > 0 ? (
-              <Text
-                style={{
-                  fontSize: 14,
-                  fontWeight: '600',
-                  color: '#757575',
-                  marginBottom: 2,
-                  marginLeft: 4,
-                }}>
-                / {totalMinta} Pcs
-              </Text>
+              <Text style={styles.totalMintaText}>/ {totalMinta} Pcs</Text>
             ) : (
-              <Text
-                style={{
-                  fontSize: 14,
-                  color: '#666',
-                  marginBottom: 2,
-                  marginLeft: 4,
-                }}>
-                Pcs
-              </Text>
+              <Text style={styles.totalPcsText}>Pcs</Text>
             )}
           </View>
         </View>
@@ -985,7 +970,7 @@ const PackingListScreen = ({navigation, route}) => {
         <TouchableOpacity
           style={[
             styles.btnSave,
-            (items.length === 0 || saving) && {backgroundColor: '#CCC'},
+            (items.length === 0 || saving) && styles.btnSaveDisabled,
           ]}
           onPress={handleSave}
           disabled={items.length === 0 || saving}>
@@ -997,20 +982,19 @@ const PackingListScreen = ({navigation, route}) => {
                 name="save"
                 size={18}
                 color="#FFF"
-                style={{marginRight: 8}}
+                style={styles.saveIcon}
               />
-              <Text style={{color: '#FFF', fontWeight: 'bold'}}>SIMPAN</Text>
+              <Text style={styles.saveText}>SIMPAN</Text>
             </>
           )}
         </TouchableOpacity>
       </View>
 
-      {/* Loading Overlay */}
-      {isScanningPack && (
+      {(isScanningPack || loading) && (
         <View style={styles.loadingOverlay}>
           <ActivityIndicator size="large" color="#fff" />
-          <Text style={{color: '#fff', marginTop: 10, fontWeight: 'bold'}}>
-            Memuat Data Packing...
+          <Text style={styles.loadingText}>
+            {isScanningPack ? 'Memuat Data Packing...' : 'Memuat Data...'}
           </Text>
         </View>
       )}
@@ -1180,6 +1164,53 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     width: '100%',
   },
+  priorityOverlay: {backgroundColor: '#FF3D00'},
+  flex1: {flex: 1},
+  deleteBtn: {padding: 5},
+  badgeSize: {backgroundColor: '#FFF3E0'},
+  badgeSizeText: {color: '#E65100'},
+  boldValue: {fontWeight: 'bold', color: '#333'},
+
+  searchRowHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  itemKodePriority: {color: '#E65100'},
+  badgePriority: {backgroundColor: '#FF3D00'},
+  badgeAuto: {backgroundColor: '#E8F5E9'},
+  badgeManual: {backgroundColor: '#E3F2FD'},
+  badgeTextPriority: {color: '#FFF'},
+  badgeTextAuto: {color: '#2E7D32'},
+  badgeTextManual: {color: '#1565C0'},
+  searchDate: {fontSize: 11, color: '#999', marginTop: 2},
+  searchKet: {fontSize: 12, fontStyle: 'italic', color: '#666', marginTop: 4},
+  searchKetPriority: {color: '#BF360C', fontWeight: 'bold'},
+
+  storeInput: {flex: 1, marginRight: 8},
+  permintaanInput: {flex: 0.8},
+  placeholderValue: {color: '#999'},
+  scanIcon: {marginRight: 10},
+
+  listContent: {padding: 16, paddingBottom: 100},
+  emptyText: {color: '#999', marginTop: 10},
+
+  footerLeft: {flex: 1},
+  footerLabel: {fontSize: 11, color: '#666'},
+  footerRow: {flexDirection: 'row', alignItems: 'flex-end'},
+  totalScanText: {fontSize: 20, fontWeight: 'bold', color: '#1976D2'},
+  totalMintaText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#757575',
+    marginBottom: 2,
+    marginLeft: 4,
+  },
+  totalPcsText: {fontSize: 14, color: '#666', marginBottom: 2, marginLeft: 4},
+  btnSaveDisabled: {backgroundColor: '#CCC'},
+  saveIcon: {marginRight: 8},
+  saveText: {color: '#FFF', fontWeight: 'bold'},
+  loadingText: {color: '#fff', marginTop: 10, fontWeight: 'bold'},
 });
 
 export default PackingListScreen;

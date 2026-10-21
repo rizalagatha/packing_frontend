@@ -15,6 +15,12 @@ import {AuthContext} from '../context/AuthContext';
 import {getBazarRekeningApi} from '../api/ApiService';
 import {useResponsive} from '../hooks/useResponsive';
 
+const METHODS = ['CASH', 'CARD', 'VOUCHER'];
+const METHOD_LABEL = {CASH: 'TUNAI', CARD: 'QRIS/KARTU', VOUCHER: 'VOUCHER'};
+const EMPTY_AMOUNTS = {CASH: '0', CARD: '0', VOUCHER: '0'};
+
+const formatNumber = num => new Intl.NumberFormat('id-ID').format(num);
+
 const PaymentModal = ({
   visible,
   total,
@@ -24,25 +30,17 @@ const PaymentModal = ({
 }) => {
   const {isTablet} = useResponsive();
   const {userToken} = useContext(AuthContext);
-  const [payAmount, setPayAmount] = useState('0');
+  const [amounts, setAmounts] = useState(EMPTY_AMOUNTS);
   const [method, setMethod] = useState('CASH');
-  const [change, setChange] = useState(0);
   const [rekeningList, setRekeningList] = useState([]);
   const [selectedRek, setSelectedRek] = useState(null);
 
-  useEffect(() => {
-    const paid = parseFloat(payAmount.replace(/,/g, '')) || 0;
-    setChange(paid - total);
-  }, [payAmount, total]);
-
-  useEffect(() => {
-    if (visible) {
-      loadRekening();
-      setPayAmount('0');
-      setMethod('CASH');
-      setSelectedRek(null);
-    }
-  }, [visible, loadRekening]);
+  const num = m => parseFloat(amounts[m]) || 0;
+  const paidCash = num('CASH');
+  const paidCard = num('CARD');
+  const paidVoucher = num('VOUCHER');
+  const totalPaid = paidCash + paidCard + paidVoucher;
+  const change = totalPaid - total; // negatif = masih kurang
 
   const loadRekening = useCallback(async () => {
     try {
@@ -54,52 +52,75 @@ const PaymentModal = ({
     }
   }, [userToken]);
 
+  useEffect(() => {
+    if (visible) {
+      loadRekening();
+      setAmounts(EMPTY_AMOUNTS);
+      setMethod('CASH');
+      setSelectedRek(null);
+    }
+  }, [visible, loadRekening]);
+
+  // Sisa tagihan yang belum tertutup oleh metode lain (selain metode aktif)
+  const remainingFor = m => Math.max(0, total - (totalPaid - num(m)));
+
+  const handleSelectMethod = m => {
+    setMethod(m);
+    if (m === 'CARD' && num('CARD') === 0) {
+      const sisa = remainingFor('CARD');
+      if (sisa > 0) {
+        setAmounts(prev => ({...prev, CARD: String(sisa)}));
+      }
+    }
+  };
+
   const handleKeyPress = val => {
     if (val === 'C') {
-      setPayAmount('0');
+      setAmounts(prev => ({...prev, [method]: '0'}));
     } else if (val === 'PAS') {
-      setPayAmount(total.toString());
+      setAmounts(prev => ({...prev, [method]: String(remainingFor(method))}));
     } else {
-      setPayAmount(prev => {
-        const current = prev === '0' ? '' : prev;
-        return current + val;
+      setAmounts(prev => {
+        const current = prev[method] === '0' ? '' : prev[method];
+        if (current.length >= 10) {
+          return prev;
+        }
+        return {...prev, [method]: current + val};
       });
     }
   };
 
-  const formatNumber = num => new Intl.NumberFormat('id-ID').format(num);
-
   const submitPayment = () => {
-    const paid = parseFloat(payAmount.replace(/,/g, '')) || 0;
-
-    if (method === 'CASH' && paid < total) {
-      return Alert.alert('Perhatian', 'Pembayaran tunai kurang!');
+    if (totalPaid < total) {
+      return Alert.alert(
+        'Perhatian',
+        `Pembayaran masih kurang Rp ${formatNumber(total - totalPaid)}.`,
+      );
+    }
+    if (paidCard + paidVoucher > total) {
+      return Alert.alert(
+        'Perhatian',
+        'Nominal QRIS/kartu dan voucher melebihi tagihan. Hanya tunai yang boleh lebih (untuk kembalian).',
+      );
+    }
+    if (paidCard > 0 && !selectedRek) {
+      return Alert.alert(
+        'Perhatian',
+        'Pilih Rekening/Mesin EDC untuk pembayaran QRIS/kartu!',
+      );
     }
 
-    if (method === 'CARD') {
-      if (!selectedRek) {
-        return Alert.alert(
-          'Perhatian',
-          'Pilih Rekening/Mesin EDC terlebih dahulu!',
-        );
-      }
-      if (paid !== total) {
-        return Alert.alert(
-          'Info',
-          'Untuk pembayaran kartu, nominal harus pas dengan total tagihan.',
-          [{text: 'Set Pas', onPress: () => setPayAmount(total.toString())}],
-        );
-      }
-    }
-
-    const isCard = method === 'CARD';
+    const used = METHODS.filter(m => num(m) > 0);
     onFinish({
-      total: total,
-      bayar: paid,
-      kembali: method === 'CASH' ? Math.max(0, change) : 0,
-      metode: method,
-      bank_card: isCard && selectedRek ? selectedRek.rek_nomor : '',
-      bank_name: isCard && selectedRek ? selectedRek.rek_nama : '',
+      total,
+      bayar: totalPaid,
+      kembali: Math.max(0, change),
+      metode: used.length > 1 ? 'SPLIT' : used[0] || 'CASH',
+      cash: paidCash,
+      card: paidCard,
+      voucher: paidVoucher,
+      bank_card: paidCard > 0 && selectedRek ? selectedRek.rek_nomor : '',
+      bank_name: paidCard > 0 && selectedRek ? selectedRek.rek_nama : '',
     });
   };
 
@@ -121,31 +142,35 @@ const PaymentModal = ({
             </View>
 
             <View style={styles.tabContainer}>
-              {['CASH', 'CARD', 'VOUCHER'].map(m => (
+              {METHODS.map(m => (
                 <TouchableOpacity
                   key={m}
-                  onPress={() => {
-                    setMethod(m);
-                    if (m === 'CARD') {
-                      setPayAmount(total.toString());
-                    }
-                  }}
+                  onPress={() => handleSelectMethod(m)}
                   style={[styles.tab, method === m && styles.tabActive]}>
                   <Text
                     style={[
                       styles.tabText,
                       method === m && styles.tabTextActive,
                     ]}>
-                    {m}
+                    {METHOD_LABEL[m]}
                   </Text>
+                  {num(m) > 0 && (
+                    <Text
+                      style={[
+                        styles.tabAmount,
+                        method === m && styles.tabTextActive,
+                      ]}>
+                      {formatNumber(num(m))}
+                    </Text>
+                  )}
                 </TouchableOpacity>
               ))}
             </View>
 
-            {method === 'CARD' && (
+            {(paidCard > 0 || method === 'CARD') && (
               <View style={styles.bankSection}>
                 <Text style={styles.sectionLabel}>
-                  Pilih Mesin EDC / Rekening Transfer:
+                  Pilih Mesin EDC / Rekening QRIS:
                 </Text>
                 <ScrollView
                   horizontal
@@ -200,9 +225,11 @@ const PaymentModal = ({
             )}
 
             <View style={styles.inputDisplay}>
-              <Text style={styles.inputLabel}>Diterima ({method})</Text>
+              <Text style={styles.inputLabel}>
+                Diterima ({METHOD_LABEL[method]})
+              </Text>
               <Text style={styles.inputValue}>
-                Rp {formatNumber(payAmount)}
+                Rp {formatNumber(amounts[method])}
               </Text>
             </View>
 
@@ -237,13 +264,15 @@ const PaymentModal = ({
             </View>
 
             <View style={styles.changeBox}>
-              <Text style={styles.changeLabel}>Kembalian</Text>
+              <Text style={styles.changeLabel}>
+                {change < 0 ? 'Kurang' : 'Kembalian'}
+              </Text>
               <Text
                 style={[
                   styles.changeValue,
                   change < 0 ? styles.changeNegative : styles.changePositive,
                 ]}>
-                Rp {formatNumber(method === 'CASH' ? Math.max(0, change) : 0)}
+                Rp {formatNumber(Math.abs(change))}
               </Text>
             </View>
 
@@ -302,7 +331,7 @@ const styles = StyleSheet.create({
   summaryBox: {padding: 15, backgroundColor: '#F8F9FA', alignItems: 'center'},
   label: {fontSize: 11, color: '#666', marginBottom: 5},
   totalValue: {fontSize: 28, fontWeight: 'bold', color: '#E91E63'},
-  tabContainer: {flexDirection: 'row', padding: 15, gap: 10},
+  tabContainer: {flexDirection: 'row', padding: 15, gap: 8},
   tab: {
     flex: 1,
     paddingVertical: 10,
@@ -311,8 +340,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#F0F2F5',
   },
   tabActive: {backgroundColor: '#E91E63'},
-  tabText: {fontWeight: 'bold', color: '#666'},
+  tabText: {fontWeight: 'bold', color: '#666', fontSize: 12},
   tabTextActive: {color: '#fff'},
+  tabAmount: {fontSize: 10, color: '#2E7D32', fontWeight: 'bold', marginTop: 2},
 
   bankSection: {paddingHorizontal: 20, marginBottom: 15},
   sectionLabel: {

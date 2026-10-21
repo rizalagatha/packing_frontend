@@ -812,8 +812,9 @@ const BazarCashierScreen = ({navigation, route}) => {
 
     const signature = JSON.stringify([
       customer.kode,
-      paymentData.metode,
-      paymentData.bayar,
+      paymentData.cash,
+      paymentData.card,
+      paymentData.voucher,
       paymentData.bank_card,
       cart.map(i => [i.barcode, i.qty, i.harga, i.diskonRp || 0]),
     ]);
@@ -829,9 +830,9 @@ const BazarCashierScreen = ({navigation, route}) => {
         so_total: totalBelanja,
         so_hemat: totalHemat,
         so_bayar: paymentData.bayar,
-        so_cash: paymentData.metode === 'CASH' ? paymentData.bayar : 0,
-        so_card: paymentData.metode === 'CARD' ? paymentData.bayar : 0,
-        so_voucher: paymentData.metode === 'VOUCHER' ? paymentData.bayar : 0,
+        so_cash: paymentData.cash,
+        so_card: paymentData.card,
+        so_voucher: paymentData.voucher,
         so_kembali: paymentData.kembali,
         so_bank_card: paymentData.bank_card,
         so_bank_name: paymentData.bank_name,
@@ -1028,20 +1029,26 @@ const BazarCashierScreen = ({navigation, route}) => {
         </TouchableOpacity>
       </View>
 
-      <View style={styles.rowInputs}>
-        <View style={styles.flex1}>
+      <View style={[styles.rowInputs, !isTablet && styles.rowInputsPhone]}>
+        <View style={isTablet ? styles.flex1 : styles.fullWidth}>
           <TextInput
-            style={styles.inputCompact}
+            style={[
+              styles.inputCompact,
+              !isTablet && styles.inputOperatorPhone,
+            ]}
             placeholder="Operator..."
             value={operator}
             onChangeText={handleOperatorChange}
           />
         </View>
-        <View style={styles.flex2}>
+        <View style={isTablet ? styles.flex2 : styles.fullWidth}>
           <View style={styles.scanWrapper}>
             <TextInput
               ref={scanInputRef}
-              style={styles.inputScanCompact}
+              style={[
+                styles.inputScanCompact,
+                !isTablet && styles.inputScanPhone,
+              ]}
               placeholder="Scan Barcode / Qty*Barcode"
               value={scanInput}
               onChangeText={setScanInput}
@@ -1049,14 +1056,17 @@ const BazarCashierScreen = ({navigation, route}) => {
               showSoftInputOnFocus={false}
             />
             <TouchableOpacity
-              style={styles.btnScanCompact}
+              style={[styles.btnScanCompact, !isTablet && styles.btnScanPhone]}
               onPress={handleScan}>
-              <Icon name="maximize" size={16} color="#fff" />
+              <Icon name="maximize" size={isTablet ? 16 : 26} color="#fff" />
             </TouchableOpacity>
             <TouchableOpacity
-              style={styles.btnCameraCompact}
+              style={[
+                styles.btnCameraCompact,
+                !isTablet && styles.btnScanPhone,
+              ]}
               onPress={openCamera}>
-              <Icon name="camera" size={16} color="#fff" />
+              <Icon name="camera" size={isTablet ? 16 : 26} color="#fff" />
             </TouchableOpacity>
           </View>
         </View>
@@ -2059,6 +2069,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     marginBottom: 8,
   },
+  rowInputsPhone: {flexDirection: 'column', gap: 0},
+  inputOperatorPhone: {height: 50, fontSize: 16, paddingHorizontal: 14},
+  inputScanPhone: {height: 56, fontSize: 16, paddingHorizontal: 14},
+  btnScanPhone: {width: 56, height: 56, borderRadius: 10},
 });
 
 export default BazarCashierScreen;

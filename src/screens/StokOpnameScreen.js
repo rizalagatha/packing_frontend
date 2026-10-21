@@ -53,6 +53,26 @@ if (
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
+// Suffix device (5 karakter pertama device id, huruf kecil) yang sudah punya
+// file beep_success_<suffix>.mp3 di android/app/src/main/res/raw.
+// Tambahkan suffix baru di sini setiap kali menambah file suara.
+const CUSTOM_SOUND_SUFFIXES = [
+  '46ac1',
+  '275f5',
+  '0567c',
+  '0922f',
+  '3950e',
+  '7115b',
+  '59134',
+  'abffc',
+  'b552b',
+  'd4fc1',
+  'd5d8d',
+  'd7dce',
+  'e1566',
+  'f58cf',
+];
+
 const StokOpnameScreen = ({navigation}) => {
   const {width, height} = useWindowDimensions();
   const isLandscape = width > height;
@@ -322,23 +342,12 @@ const StokOpnameScreen = ({navigation}) => {
     type => {
       try {
         if (type === 'success') {
-          // 1. Jika suffix belum siap, langsung putar default agar tidak macet
-          if (!deviceSuffix) {
-            SoundPlayer.playSoundFile('beep_success', 'mp3');
-            return;
-          }
-
-          // 2. Coba putar suara kustom
-          const customSound = `beep_success_${deviceSuffix}`;
-
-          // Kita tidak bisa hanya mengandalkan try-catch untuk cek file di native
-          // Jadi kita gunakan logika: jika gagal kustom, pastikan catch menjalankan default
-          try {
-            SoundPlayer.playSoundFile(customSound, 'mp3');
-          } catch (innerError) {
-            console.log('File kustom tidak ada, memutar default...');
-            SoundPlayer.playSoundFile('beep_success', 'mp3');
-          }
+          const hasCustom =
+            !!deviceSuffix && CUSTOM_SOUND_SUFFIXES.includes(deviceSuffix);
+          SoundPlayer.playSoundFile(
+            hasCustom ? `beep_success_${deviceSuffix}` : 'beep_success',
+            'mp3',
+          );
         } else {
           SoundPlayer.playSoundFile('beep_error', 'mp3');
         }

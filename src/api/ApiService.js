@@ -185,9 +185,10 @@ export const findUnitForPackingApi = (barcode, spkNomor, token) => {
 
 // --- Surat Jalan ---
 // -> FUNGSI BARU UNTUK SCAN PACKING
-export const getItemsFromPackingApi = (packNomor, token) => {
+export const getItemsFromPackingApi = (packNomor, token, exclude = '') => {
   const encodedPackNomor = encodeURIComponent(packNomor);
   return apiClient.get(`/surat-jalan/load-from-packing/${encodedPackNomor}`, {
+    params: {exclude},
     headers: {Authorization: `Bearer ${token}`},
   });
 };
