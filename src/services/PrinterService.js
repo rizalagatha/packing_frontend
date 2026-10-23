@@ -19,17 +19,20 @@ const formatRow = (left, right, isBold = false) => {
   return isBold ? `<B>${text}</B>` : text;
 };
 
-// Helper kecil untuk print ikon dengan aman
-const printIcon = async base64 => {
-  try {
-    // Width 40 dots cukup kecil untuk ikon
-    await BLEPrinter.printImageBase64(base64, 40);
-    // Jeda mikro untuk memastikan buffer printer aman
-    await new Promise(r => setTimeout(r, 100));
-  } catch (e) {
-    console.log('Skip icon', e);
-  }
-};
+// // Helper kecil untuk print ikon dengan aman
+// const printIcon = async base64 => {
+//   try {
+//     // Width 40 dots cukup kecil untuk ikon
+//     await BLEPrinter.printImageBase64(base64, 40);
+//     // Jeda mikro untuk memastikan buffer printer aman
+//     await new Promise(r => setTimeout(r, 100));
+//   } catch (e) {
+//     console.log('Skip icon', e);
+//   }
+// };
+
+// Cabang yang struknya dicetak tanpa logo
+const NO_LOGO_BRANCHES = ['SL1'];
 
 const printStruk = async (data, cabang) => {
   const {header, details} = data;
@@ -37,10 +40,12 @@ const printStruk = async (data, cabang) => {
 
   try {
     // --- 0. CETAK LOGO ---
-    try {
-      await BLEPrinter.printImageBase64(LOGO_BASE64, 150);
-    } catch (e) {
-      console.log('Gagal print logo', e);
+    if (!NO_LOGO_BRANCHES.includes(cabang)) {
+      try {
+        await BLEPrinter.printImageBase64(LOGO_BASE64, 150);
+      } catch (e) {
+        console.log('Gagal print logo', e);
+      }
     }
 
     let text = '';
@@ -168,10 +173,12 @@ const printStrukBazar = async (data, cabang) => {
 
   try {
     // 0. CETAK LOGO
-    try {
-      await BLEPrinter.printImageBase64(LOGO_BASE64, 150);
-    } catch (e) {
-      console.log('Gagal print logo', e);
+    if (!NO_LOGO_BRANCHES.includes(cabang)) {
+      try {
+        await BLEPrinter.printImageBase64(LOGO_BASE64, 150);
+      } catch (e) {
+        console.log('Gagal print logo', e);
+      }
     }
 
     let text = '';

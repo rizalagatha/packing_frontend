@@ -42,6 +42,7 @@ const StrukModal = ({
 }) => {
   const viewShotRef = useRef();
   const {userToken, userInfo} = useContext(AuthContext);
+  const hideLogo = userInfo?.cabang === 'SL1';
   const appLogo = userInfo?.cabang === 'KF1' ? kf1Logo : kaosanLogo;
   const {isTablet} = useResponsive();
 
@@ -399,11 +400,13 @@ const StrukModal = ({
             <ViewShot ref={viewShotRef} options={{format: 'jpg', quality: 0.9}}>
               <View style={styles.paper}>
                 <View style={styles.centerContent}>
-                  <Image
-                    source={appLogo}
-                    style={styles.logo}
-                    resizeMode="contain"
-                  />
+                  {!hideLogo && (
+                    <Image
+                      source={appLogo}
+                      style={styles.logo}
+                      resizeMode="contain"
+                    />
+                  )}
                   <Text style={styles.storeName}>
                     {displayData.perush_nama}
                   </Text>

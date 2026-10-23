@@ -319,6 +319,18 @@ const DashboardScreen = ({navigation}) => {
     return branch?.startsWith('B') || branch === 'KDB';
   }, [userInfo]);
 
+  // Toko reguler: cabang berawalan K, ditambah SL1 (diperlakukan seperti toko)
+  const isStoreBranch = useMemo(() => {
+    const branch = userInfo?.cabang;
+    return !!branch && (branch.startsWith('K') || branch === 'SL1');
+  }, [userInfo]);
+
+  // User stok opname: kode berawalan SO (SO1, dst). Hanya boleh menu Stok Opname.
+  const isSoUser = useMemo(
+    () => !!userInfo?.kode && userInfo.kode.toUpperCase().startsWith('SO'),
+    [userInfo],
+  );
+
   useLayoutEffect(() => {
     navigation.setOptions({headerShown: false});
   }, [navigation]);
@@ -605,7 +617,7 @@ const DashboardScreen = ({navigation}) => {
       bgColor: '#FCE4EC',
       onPress: () => navigation.navigate('LostOrder'), // Tetap ke screen, nanti kita rombak screen-nya
       allowed:
-        userInfo?.cabang?.startsWith('K') &&
+        isStoreBranch &&
         !['KDC', 'KBS'].includes(userInfo?.cabang) &&
         !isBazarUser,
     },
@@ -618,7 +630,7 @@ const DashboardScreen = ({navigation}) => {
       bgColor: '#E0F7FA',
       onPress: () => navigation.navigate('SoBrowse'),
       allowed:
-        userInfo?.cabang?.startsWith('K') &&
+        isStoreBranch &&
         !['KDC', 'KBS'].includes(userInfo?.cabang) &&
         !isBazarUser,
     },
@@ -631,7 +643,7 @@ const DashboardScreen = ({navigation}) => {
       bgColor: '#FFF3E0',
       onPress: () => navigation.navigate('PenjualanList'),
       allowed:
-        userInfo?.cabang?.startsWith('K') &&
+        isStoreBranch &&
         !['KDC', 'KBS'].includes(userInfo?.cabang) &&
         !isBazarUser,
     },
@@ -643,7 +655,7 @@ const DashboardScreen = ({navigation}) => {
       iconColor: '#0D47A1',
       bgColor: '#E3F2FD',
       onPress: () => navigation.navigate('RealTimeStock'),
-      allowed: userInfo?.cabang?.startsWith('K') || isBazarUser,
+      allowed: isStoreBranch || isBazarUser,
     },
     // [BARU] MENU OTORISASI UNTUK USER TOKO
     {
@@ -659,7 +671,7 @@ const DashboardScreen = ({navigation}) => {
       },
       // Allowed untuk user cabang Kxx (Toko) selain KDC/KBS
       allowed:
-        userInfo?.cabang?.startsWith('K') &&
+        isStoreBranch &&
         !['KDC', 'KBS'].includes(userInfo?.cabang) &&
         !isBazarUser,
     },
@@ -672,7 +684,7 @@ const DashboardScreen = ({navigation}) => {
       bgColor: '#F3E5F5',
       onPress: () => navigation.navigate('MintaBarang'),
       allowed:
-        userInfo?.cabang?.startsWith('K') &&
+        isStoreBranch &&
         !['KDC', 'KBS'].includes(userInfo?.cabang) &&
         !isBazarUser,
     },
@@ -686,7 +698,7 @@ const DashboardScreen = ({navigation}) => {
       onPress: () => navigation.navigate('LowStock'),
       allowed:
         (['KDC', 'KBS'].includes(userInfo?.cabang) ||
-          (userInfo?.cabang?.startsWith('K') && userInfo?.cabang !== 'P04')) &&
+          (isStoreBranch && userInfo?.cabang !== 'P04')) &&
         !isBazarUser,
     },
 
@@ -700,7 +712,7 @@ const DashboardScreen = ({navigation}) => {
       bgColor: '#E0F2F1',
       onPress: () => navigation.navigate('MutasiStore'),
       allowed:
-        userInfo?.cabang?.startsWith('K') &&
+        isStoreBranch &&
         !['KDC', 'KBS'].includes(userInfo?.cabang) &&
         !isBazarUser,
     },
@@ -713,7 +725,7 @@ const DashboardScreen = ({navigation}) => {
       bgColor: '#E0F2F1',
       onPress: () => navigation.navigate('MutasiTerima'),
       allowed:
-        userInfo?.cabang?.startsWith('K') &&
+        isStoreBranch &&
         !['KDC', 'KBS'].includes(userInfo?.cabang) &&
         !isBazarUser,
     },
@@ -726,7 +738,7 @@ const DashboardScreen = ({navigation}) => {
       bgColor: '#FCE4EC',
       onPress: () => navigation.navigate('ReturAdmin'),
       allowed:
-        userInfo?.cabang?.startsWith('K') &&
+        isStoreBranch &&
         !['KDC', 'KBS'].includes(userInfo?.cabang) &&
         !isBazarUser,
     },
@@ -751,7 +763,7 @@ const DashboardScreen = ({navigation}) => {
       onPress: () => navigation.navigate('TerimaSj'),
       allowed:
         userInfo?.cabang === 'KDB' ||
-        (userInfo?.cabang?.startsWith('K') &&
+        (isStoreBranch &&
           !['KDC', 'KBS'].includes(userInfo?.cabang) &&
           !isBazarUser),
     },
@@ -764,7 +776,7 @@ const DashboardScreen = ({navigation}) => {
       bgColor: '#FBE9E7',
       onPress: () => navigation.navigate('LaporanPending'),
       allowed:
-        userInfo?.cabang?.startsWith('K') &&
+        isStoreBranch &&
         !['KDC', 'KBS'].includes(userInfo?.cabang) &&
         !isBazarUser,
     },
@@ -783,7 +795,7 @@ const DashboardScreen = ({navigation}) => {
         (userInfo?.kode === 'RIO' ||
           userInfo?.nama?.toUpperCase().includes('RIO')) &&
         // 2. Cabang bisa KDC atau Toko (Kxx)
-        (userInfo?.cabang === 'KDC' || userInfo?.cabang?.startsWith('K')),
+        (userInfo?.cabang === 'KDC' || isStoreBranch),
     },
     {
       group: 'Lainnya',
@@ -793,15 +805,21 @@ const DashboardScreen = ({navigation}) => {
       iconColor: '#25D366',
       bgColor: '#E8F5E9',
       onPress: () => navigation.navigate('LinkWhatsapp'),
-      allowed: userInfo?.cabang?.startsWith('K') && !isBazarUser,
+      allowed: isStoreBranch && !isBazarUser,
     },
   ];
 
+  // User SO: semua menu dimatikan kecuali Stok Opname
+  const visibleMenus = allMenus.map(m => ({
+    ...m,
+    allowed: isSoUser ? m.title === 'Stok Opname' : m.allowed,
+  }));
+
   // Logic Quick Access (Ambil 4 menu pertama yang allowed)
-  const quickAccessMenus = allMenus.filter(m => m.allowed).slice(0, 4);
+  const quickAccessMenus = visibleMenus.filter(m => m.allowed).slice(0, 4);
 
   // Logic Grouping untuk List di Bawah
-  const groupedMenus = allMenus.reduce((acc, menu) => {
+  const groupedMenus = visibleMenus.reduce((acc, menu) => {
     if (menu.allowed) {
       if (!acc[menu.group]) {
         acc[menu.group] = [];
@@ -1021,9 +1039,10 @@ const DashboardScreen = ({navigation}) => {
         onClose={() => setIsBukuTamuVisible(false)}
       />
 
-      {userInfo?.cabang?.startsWith('K') &&
+      {isStoreBranch &&
         !['KDC', 'KBS'].includes(userInfo?.cabang) &&
-        !isBazarUser && (
+        !isBazarUser &&
+        !isSoUser && (
           <TouchableOpacity
             style={styles.fabLostOrder}
             onPress={() => setIsLostOrderVisible(true)}
@@ -1032,7 +1051,7 @@ const DashboardScreen = ({navigation}) => {
           </TouchableOpacity>
         )}
 
-      {isBazarUser && (
+      {isBazarUser && !isSoUser && (
         <TouchableOpacity
           style={styles.fabLostOrder}
           onPress={() => setIsBukuTamuVisible(true)}
