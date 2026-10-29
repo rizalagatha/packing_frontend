@@ -610,6 +610,16 @@ const DashboardScreen = ({navigation}) => {
     // TOKO
     {
       group: 'Toko',
+      title: 'Cek Harga',
+      desc: 'Scan barcode, lihat harga & diskon',
+      iconName: 'tag',
+      iconColor: '#C62828',
+      bgColor: '#FFEBEE',
+      onPress: () => navigation.navigate('CekHarga'),
+      allowed: userInfo?.cabang === 'SL1',
+    },
+    {
+      group: 'Toko',
       title: 'Riwayat Lost Order',
       desc: 'Lihat daftar lost order',
       iconName: 'clipboard', // Ganti icon agar melambangkan riwayat/catatan

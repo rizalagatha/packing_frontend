@@ -33,6 +33,7 @@ import LowStockScreen from './src/screens/LowStockScreen';
 import MintaBarangScreen from './src/screens/MintaBarangScreen';
 import PenjualanLangsungScreen from './src/screens/PenjualanLangsungScreen';
 import PenjualanListScreen from './src/screens/PenjualanListScreen';
+import CekHargaScreen from './src/screens/CekHargaScreen';
 import StokOpnameScreen from './src/screens/StokOpnameScreen';
 import ManagementDashboardScreen from './src/screens/ManagementDashboardScreen';
 import PackingListScreen from './src/screens/PackingListScreen';
@@ -235,7 +236,12 @@ const App = () => {
 
   return (
     <NavigationContainer ref={navigationRef}>
-      <Stack.Navigator screenOptions={{animation: 'slide_from_right'}}>
+      <Stack.Navigator
+        screenOptions={{
+          animation: 'slide_from_right',
+          headerStyle: {backgroundColor: '#C62828'},
+          headerTintColor: '#fff',
+        }}>
         {userToken == null ? (
           isBranchSelectionRequired ? (
             <Stack.Screen
@@ -346,12 +352,25 @@ const App = () => {
             <Stack.Screen
               name="PenjualanLangsung"
               component={PenjualanLangsungScreen}
-              options={{title: 'Penjualan Langsung'}}
+              options={{
+                title: 'Penjualan Langsung',
+                headerStyle: {backgroundColor: '#C62828'},
+                headerTintColor: '#fff',
+              }}
             />
             <Stack.Screen
               name="PenjualanList"
               component={PenjualanListScreen}
               options={{title: 'Daftar Penjualan'}}
+            />
+            <Stack.Screen
+              name="CekHarga"
+              component={CekHargaScreen}
+              options={{
+                title: 'Cek Harga',
+                headerStyle: {backgroundColor: '#C62828'},
+                headerTintColor: '#fff',
+              }}
             />
             <Stack.Screen
               name="StokOpname"

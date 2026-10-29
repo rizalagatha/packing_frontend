@@ -41,6 +41,7 @@ const StrukModal = ({
   onTukarBarang, // BARU — opsional, cuma dipakai Riwayat Nota Bazar
 }) => {
   const viewShotRef = useRef();
+  const connectingRef = useRef(false);
   const {userToken, userInfo} = useContext(AuthContext);
   const hideLogo = userInfo?.cabang === 'SL1';
   const appLogo = userInfo?.cabang === 'KF1' ? kf1Logo : kaosanLogo;
@@ -225,38 +226,60 @@ const StrukModal = ({
     return true;
   };
 
-  const handlePrint = async () => {
-    const hasPermission = await requestBluetoothPermission();
-    if (!hasPermission) {
-      return;
+  const safeClose = async () => {
+    try {
+      await PrinterService.Printer.closeConn();
+    } catch (e) {
+      console.log('closeConn diabaikan:', e?.message);
     }
-
-    if (currentPrinter) {
-      setIsPrinting(true);
-      try {
-        // Paksa connect ulang sebelum perintah print,
-        // untuk bangunin Bluetooth Xprinter yang tidur/hang
-        await PrinterService.Printer.connectPrinter(
-          currentPrinter.inner_mac_address,
-        );
-        await executePrint();
-      } catch (err) {
-        // Jika gagal, berarti MAC address berubah atau printer mati
-        setCurrentPrinter(null);
-        scanPrinters();
-      } finally {
-        setIsPrinting(false);
-      }
-      return;
-    }
-    scanPrinters();
   };
 
-  const scanPrinters = async () => {
+  const handlePrint = async () => {
+    if (connectingRef.current) {
+      return;
+    }
+    connectingRef.current = true; // kunci SEBELUM await apa pun
     setIsPrinting(true);
     try {
+      const hasPermission = await requestBluetoothPermission();
+      if (!hasPermission) {
+        Alert.alert(
+          'Izin Bluetooth',
+          'Izinkan Bluetooth/Perangkat Sekitar untuk mencetak.',
+        );
+        return;
+      }
+
+      if (currentPrinter) {
+        try {
+          // Cetak langsung tanpa sambung ulang
+          await executePrint();
+        } catch (printErr) {
+          await safeClose();
+          await PrinterService.Printer.connectPrinter(
+            currentPrinter.inner_mac_address,
+          );
+          await executePrint();
+        }
+        return;
+      }
+
+      await loadPrinters();
+    } catch (err) {
+      await safeClose();
+      setCurrentPrinter(null);
+      Alert.alert('Printer', 'Koneksi printer terputus. Pilih printer lagi.');
+    } finally {
+      connectingRef.current = false;
+      setIsPrinting(false);
+    }
+  };
+
+  // Dipanggil dari dalam handlePrint (kunci sudah dipegang)
+  const loadPrinters = async () => {
+    try {
       await PrinterService.Printer.init();
-      const results = await PrinterService.Printer.getDeviceList();
+      const results = (await PrinterService.Printer.getDeviceList()) || [];
       const uniquePrinters = results.filter(
         (v, i, a) =>
           a.findIndex(v2 => v2.inner_mac_address === v.inner_mac_address) === i,
@@ -264,39 +287,47 @@ const StrukModal = ({
       setPrinters(uniquePrinters);
       setShowPrinterList(true);
     } catch (err) {
-      Alert.alert('Gagal Scan', 'Pastikan Bluetooth HP aktif.');
-    } finally {
-      setIsPrinting(false);
+      Alert.alert(
+        'Gagal Scan',
+        'Pastikan Bluetooth aktif dan printer sudah dipasangkan.',
+      );
     }
   };
 
   const connectAndPrint = async printer => {
+    if (connectingRef.current) {
+      return;
+    }
+    connectingRef.current = true;
     setIsPrinting(true);
+    setShowPrinterList(false);
     try {
+      await safeClose();
       await PrinterService.Printer.connectPrinter(printer.inner_mac_address);
       setCurrentPrinter(printer);
-      setShowPrinterList(false);
       await executePrint();
     } catch (err) {
-      Alert.alert('Gagal Connect', 'Tidak dapat terhubung.');
+      await safeClose();
+      setCurrentPrinter(null);
+      Alert.alert('Gagal Connect', 'Tidak dapat terhubung ke printer ini.');
     } finally {
+      connectingRef.current = false;
       setIsPrinting(false);
     }
   };
 
   const executePrint = async () => {
-    setIsPrinting(true);
     try {
       if (isBazar) {
         await PrinterService.printStrukBazar(data, userInfo?.cabang);
       } else {
         await PrinterService.printStruk(data, userInfo?.cabang);
       }
+      // printBill tidak mengembalikan Promise: beri waktu data terkirim
+      await new Promise(resolve => setTimeout(resolve, 800));
     } catch (error) {
       Alert.alert('Gagal Cetak', 'Koneksi printer terputus.');
       setCurrentPrinter(null);
-    } finally {
-      setIsPrinting(false);
     }
   };
 

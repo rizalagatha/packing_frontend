@@ -42,6 +42,7 @@ import Toast from 'react-native-toast-message';
 import SoundPlayer from 'react-native-sound-player';
 import {useResponsive} from '../hooks/useResponsive';
 import PenjualanPaymentModal from '../components/PenjualanPaymentModal';
+import BarcodeScannerModal from '../components/BarcodeScannerModal';
 
 if (
   Platform.OS === 'android' &&
@@ -236,6 +237,8 @@ const PenjualanLangsungScreen = ({navigation}) => {
   const [activeGroup, setActiveGroup] = useState(null);
 
   const scannerInputRef = useRef(null);
+  const [isCameraVisible, setIsCameraVisible] = useState(false);
+  const [cameraStatus, setCameraStatus] = useState(null);
 
   const totals = useMemo(() => {
     const subTotalKotor = items.reduce(
@@ -435,6 +438,72 @@ const PenjualanLangsungScreen = ({navigation}) => {
     playFeedback('success');
   }, []);
 
+  // fromCamera = true: tambah langsung tanpa Alert (Alert tertutup modal kamera)
+  const processBarcode = useCallback(
+    async (rawBarcode, fromCamera = false) => {
+      const barcode = String(rawBarcode || '').trim();
+      if (!barcode) {
+        return null;
+      }
+
+      let product = itemsRef.current.find(i => i.barcode === barcode);
+
+      if (!product) {
+        setIsLoading(true);
+        try {
+          const response = await scanProdukPenjualanApi(barcode, '', userToken);
+          product = response.data.data;
+        } catch (error) {
+          playFeedback('error');
+          if (fromCamera) {
+            return {ok: false, text: `Barcode ${barcode} tidak ditemukan`};
+          }
+          Toast.show({
+            type: 'error',
+            text1: 'Gagal',
+            text2: 'Barcode tidak ditemukan',
+          });
+          return null;
+        } finally {
+          setIsLoading(false);
+        }
+      }
+
+      if (!fromCamera) {
+        processAddOrIncrement(product);
+        return null;
+      }
+
+      // Jalur kamera: langsung masuk keranjang, stok minus hanya diberi peringatan
+      const existingIndex = itemsRef.current.findIndex(
+        i => i.barcode === product.barcode,
+      );
+      let stokMinus = false;
+
+      if (existingIndex > -1) {
+        const current = itemsRef.current[existingIndex];
+        stokMinus = current.jumlah + 1 > current.stok;
+        setItems(prev =>
+          prev.map((it, i) =>
+            i === existingIndex ? {...it, jumlah: it.jumlah + 1} : it,
+          ),
+        );
+      } else {
+        stokMinus = Number(product.stok) <= 0;
+        addItemToCart(product, Number(product.harga || 0));
+      }
+
+      playFeedback(stokMinus ? 'error' : 'success');
+      return {
+        ok: !stokMinus,
+        text: stokMinus
+          ? `${product.nama} (${product.ukuran}) masuk, stok sistem minus`
+          : `${product.nama} (${product.ukuran}) +1`,
+      };
+    },
+    [processAddOrIncrement, userToken],
+  );
+
   // --- SCAN FISIK (tetap ada, di header) ---
   const handleScan = async () => {
     if (!scannedValue) {
@@ -442,32 +511,20 @@ const PenjualanLangsungScreen = ({navigation}) => {
     }
     const barcode = scannedValue;
     setScannedValue('');
-
-    const existingIndex = itemsRef.current.findIndex(
-      i => i.barcode === barcode,
-    );
-
-    if (existingIndex > -1) {
-      processAddOrIncrement(itemsRef.current[existingIndex]);
-    } else {
-      setIsLoading(true);
-      try {
-        const response = await scanProdukPenjualanApi(barcode, '', userToken);
-        const product = response.data.data;
-        processAddOrIncrement(product);
-      } catch (error) {
-        playFeedback('error');
-        Toast.show({
-          type: 'error',
-          text1: 'Gagal',
-          text2: 'Barcode tidak ditemukan',
-        });
-      } finally {
-        setIsLoading(false);
-      }
-    }
+    await processBarcode(barcode);
     setTimeout(() => scannerInputRef.current?.focus(), 100);
   };
+
+  // --- SCAN KAMERA ---
+  const handleCameraScanned = useCallback(
+    async code => {
+      const result = await processBarcode(code, true);
+      if (result) {
+        setCameraStatus(result);
+      }
+    },
+    [processBarcode],
+  );
 
   // --- KATALOG: FETCH ---
   const fetchCatalog = useCallback(async () => {
@@ -897,7 +954,7 @@ const PenjualanLangsungScreen = ({navigation}) => {
   const headerContent = (
     <View style={styles.header}>
       <View style={styles.customerBox}>
-        <Icon name="user" size={18} color="#555" />
+        <Icon name="user" size={18} color="#fff" />
         <Text style={styles.customerName}>
           {customer ? customer.nama : 'Memuat Customer...'}
         </Text>
@@ -921,6 +978,11 @@ const PenjualanLangsungScreen = ({navigation}) => {
             style={styles.scanLoading}
           />
         )}
+        <TouchableOpacity
+          style={styles.scanCameraBtn}
+          onPress={() => setIsCameraVisible(true)}>
+          <Icon name="camera" size={20} color="#fff" />
+        </TouchableOpacity>
       </View>
     </View>
   );
@@ -1171,6 +1233,17 @@ const PenjualanLangsungScreen = ({navigation}) => {
         onConfirm={handleSave}
       />
 
+      <BarcodeScannerModal
+        visible={isCameraVisible}
+        onClose={() => {
+          setIsCameraVisible(false);
+          setCameraStatus(null);
+        }}
+        onScanned={handleCameraScanned}
+        status={cameraStatus}
+        cartCount={items.length}
+      />
+
       <StrukModal
         visible={isStrukVisible}
         onClose={() => {
@@ -1192,26 +1265,35 @@ const PenjualanLangsungScreen = ({navigation}) => {
 };
 
 const styles = StyleSheet.create({
-  container: {flex: 1, backgroundColor: '#F2F2F2'},
+  container: {flex: 1, backgroundColor: '#FBE9E7'},
 
-  header: {backgroundColor: '#fff', padding: 15, elevation: 2},
+  header: {backgroundColor: '#C62828', padding: 15, elevation: 4},
   customerBox: {flexDirection: 'row', alignItems: 'center', marginBottom: 10},
   customerName: {
     marginLeft: 8,
     fontWeight: 'bold',
     fontSize: 16,
-    color: '#333',
+    color: '#fff',
   },
   scanBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F0F0F0',
+    backgroundColor: 'rgba(255,255,255,0.95)',
     borderRadius: 8,
     height: 45,
   },
   scanIcon: {marginLeft: 10},
   scanLoading: {marginRight: 10},
   scanInput: {flex: 1, paddingHorizontal: 10, fontSize: 16, color: '#333'},
+  scanCameraBtn: {
+    backgroundColor: '#8E0000',
+    width: 45,
+    height: 45,
+    borderTopRightRadius: 8,
+    borderBottomRightRadius: 8,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
 
   // KATALOG
   catalogPane: {flex: 1},
@@ -1226,7 +1308,9 @@ const styles = StyleSheet.create({
     height: 42,
     borderRadius: 10,
     gap: 8,
-    elevation: 1,
+    elevation: 2,
+    borderWidth: 1,
+    borderColor: '#FFCDD2',
   },
   catalogSearchInput: {flex: 1, fontSize: 13, color: '#333'},
   catalogListWrapper: {flex: 1},
@@ -1242,13 +1326,15 @@ const styles = StyleSheet.create({
     margin: 5,
     elevation: 2,
     minHeight: 210,
+    borderWidth: 1,
+    borderColor: '#FFCDD2',
   },
   catalogCardFiller: {backgroundColor: 'transparent', elevation: 0},
   catalogImageBox: {
     height: 100,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#FAFAFA',
+    backgroundColor: '#FFEBEE',
     borderRadius: 10,
     marginBottom: 10,
     overflow: 'hidden',
@@ -1290,12 +1376,12 @@ const styles = StyleSheet.create({
   catalogStokBadgeEmpty: {backgroundColor: '#FFEBEE'},
   catalogStokText: {fontSize: 11, fontWeight: 'bold', color: '#2E7D32'},
   catalogStokTextEmpty: {color: '#D32F2F'},
-  catalogPrice: {fontSize: 15, fontWeight: 'bold', color: '#1976D2'},
+  catalogPrice: {fontSize: 15, fontWeight: 'bold', color: '#C62828'},
 
   // TABLET LAYOUT
   tabletRow: {flex: 1, flexDirection: 'row'},
   tabletLeftPane: {flex: 7, borderRightWidth: 1, borderRightColor: '#E0E0E0'},
-  tabletRightPane: {flex: 3, backgroundColor: '#fff'},
+  tabletRightPane: {flex: 3, backgroundColor: '#FFF8F7'},
 
   // KERANJANG
   cartPane: {flex: 1},
@@ -1305,7 +1391,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
     padding: 12,
     borderBottomWidth: 1,
-    borderColor: '#eee',
+    borderColor: '#FFCDD2',
   },
   itemContainerMinus: {backgroundColor: '#FFF5F5'},
   itemInfo: {flex: 1},
@@ -1335,7 +1421,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#eee',
     borderRadius: 20,
   },
-  qtyBtn: {backgroundColor: '#1976D2', padding: 5, borderRadius: 20},
+  qtyBtn: {backgroundColor: '#C62828', padding: 5, borderRadius: 20},
   qtyText: {
     marginHorizontal: 10,
     fontWeight: 'bold',
@@ -1379,8 +1465,8 @@ const styles = StyleSheet.create({
   footer: {
     backgroundColor: '#fff',
     padding: 15,
-    borderTopWidth: 1,
-    borderColor: '#ddd',
+    borderTopWidth: 2,
+    borderColor: '#C62828',
   },
   footerSummaryRow: {
     flexDirection: 'row',
@@ -1400,7 +1486,7 @@ const styles = StyleSheet.create({
   totalLabelDiscount: {fontSize: 16, color: '#D32F2F'},
   totalValueDiscount: {fontSize: 16, fontWeight: 'bold', color: '#D32F2F'},
   payButton: {
-    backgroundColor: '#4CAF50',
+    backgroundColor: '#C62828',
     padding: 15,
     borderRadius: 8,
     alignItems: 'center',
@@ -1417,7 +1503,7 @@ const styles = StyleSheet.create({
     width: 58,
     height: 58,
     borderRadius: 29,
-    backgroundColor: '#1976D2',
+    backgroundColor: '#C62828',
     justifyContent: 'center',
     alignItems: 'center',
     elevation: 6,
@@ -1441,7 +1527,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   cartModalContent: {
-    backgroundColor: '#F2F2F2',
+    backgroundColor: '#FBE9E7',
     borderTopLeftRadius: 20,
     borderTopRightRadius: 20,
     height: '85%',
@@ -1496,7 +1582,7 @@ const styles = StyleSheet.create({
   sizeModalGrid: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
   sizeModalBtn: {
     borderWidth: 1,
-    borderColor: '#1976D2',
+    borderColor: '#C62828',
     borderRadius: 10,
     paddingVertical: 10,
     paddingHorizontal: 14,
@@ -1504,7 +1590,7 @@ const styles = StyleSheet.create({
     minWidth: 90,
   },
   sizeModalBtnEmpty: {borderColor: '#D32F2F'},
-  sizeModalBtnText: {fontSize: 14, fontWeight: 'bold', color: '#1976D2'},
+  sizeModalBtnText: {fontSize: 14, fontWeight: 'bold', color: '#C62828'},
   sizeModalBtnPrice: {fontSize: 10, color: '#666', marginTop: 2},
   sizeModalBtnStok: {
     fontSize: 10,
@@ -1532,7 +1618,7 @@ const styles = StyleSheet.create({
     borderTopColor: '#eee',
   },
   grandTotalLabel: {fontSize: 16, fontWeight: 'bold', color: '#333'},
-  grandTotalValue: {fontSize: 22, fontWeight: 'bold', color: '#1976D2'},
+  grandTotalValue: {fontSize: 22, fontWeight: 'bold', color: '#C62828'},
 });
 
 export default PenjualanLangsungScreen;

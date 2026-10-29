@@ -4,6 +4,7 @@ import React, {
   useEffect,
   useCallback,
   useMemo,
+  useRef,
 } from 'react';
 import {
   View,
@@ -41,6 +42,12 @@ const formatRupiah = angka => {
   }).format(angka);
 };
 
+const localDateStr = d => {
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${mm}-${dd}`;
+};
+
 const PenjualanListScreen = ({navigation}) => {
   const {userToken, userInfo} = useContext(AuthContext);
   const {isTablet} = useResponsive();
@@ -49,7 +56,6 @@ const PenjualanListScreen = ({navigation}) => {
   const [isLoading, setIsLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
-  const [page, setPage] = useState(1);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
 
@@ -58,7 +64,11 @@ const PenjualanListScreen = ({navigation}) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [openStartPicker, setOpenStartPicker] = useState(false);
   const [openEndPicker, setOpenEndPicker] = useState(false);
-  const [isBazaarMode, setIsBazaarMode] = useState(false);
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const pageRef = useRef(1);
+  const hasMoreRef = useRef(true);
+  const loadingMoreRef = useRef(false);
+  const requestIdRef = useRef(0);
 
   const [selectedInvoice, setSelectedInvoice] = useState(null);
   const [detailItems, setDetailItems] = useState([]);
@@ -72,38 +82,46 @@ const PenjualanListScreen = ({navigation}) => {
   }, [invoices]);
 
   const fetchInvoices = useCallback(
-    async (targetPage = 1, isRefresh = false) => {
-      if (!isRefresh && (isLoadingMore || !hasMore)) {
+    async (targetPage = 1) => {
+      if (targetPage > 1 && (loadingMoreRef.current || !hasMoreRef.current)) {
         return;
       }
 
+      requestIdRef.current += 1;
+      const requestId = requestIdRef.current;
+
       if (targetPage === 1) {
+        loadingMoreRef.current = false;
         setIsLoading(true);
       } else {
+        loadingMoreRef.current = true;
         setIsLoadingMore(true);
       }
 
       try {
         const params = {
-          startDate: startDate.toISOString().split('T')[0],
-          endDate: endDate.toISOString().split('T')[0],
-          cabang: isBazaarMode
-            ? 'K01'
-            : userInfo.cabang === 'KDC'
-            ? ''
-            : userInfo.cabang,
-          search: searchTerm,
+          startDate: localDateStr(startDate),
+          endDate: localDateStr(endDate),
+          cabang: userInfo.cabang === 'KDC' ? '' : userInfo.cabang,
+          search: appliedSearch,
           page: targetPage,
           limit: ITEMS_PER_PAGE,
-          isBazaar: isBazaarMode ? 'Y' : 'N',
+          isBazaar: 'N',
         };
 
         const response = await getInvoicesApi(params, userToken);
-        let newData = response.data.data || [];
 
-        if (searchTerm) {
-          const term = searchTerm.toLowerCase();
-          newData = newData.filter(
+        // Abaikan respons lama kalau sudah ada permintaan yang lebih baru
+        if (requestId !== requestIdRef.current) {
+          return;
+        }
+
+        const rawData = response.data.data || [];
+        let newData = rawData;
+
+        if (appliedSearch) {
+          const term = appliedSearch.toLowerCase();
+          newData = rawData.filter(
             inv =>
               inv.Nomor.toLowerCase().includes(term) ||
               (inv.Nama || '').toLowerCase().includes(term),
@@ -120,50 +138,58 @@ const PenjualanListScreen = ({navigation}) => {
           });
         }
 
-        setHasMore(newData.length >= ITEMS_PER_PAGE);
-        setPage(targetPage);
+        // hasMore dihitung dari respons mentah, bukan dari hasil filter lokal
+        hasMoreRef.current = rawData.length >= ITEMS_PER_PAGE;
+        pageRef.current = targetPage;
+        setHasMore(hasMoreRef.current);
       } catch (error) {
-        Toast.show({
-          type: 'error',
-          text1: 'Gagal',
-          text2: 'Gagal memuat data invoice.',
-        });
+        if (requestId === requestIdRef.current) {
+          Toast.show({
+            type: 'error',
+            text1: 'Gagal',
+            text2: 'Gagal memuat data invoice.',
+          });
+        }
       } finally {
-        setIsLoading(false);
-        setIsLoadingMore(false);
-        setIsRefreshing(false);
+        if (requestId === requestIdRef.current) {
+          loadingMoreRef.current = false;
+          setIsLoading(false);
+          setIsLoadingMore(false);
+          setIsRefreshing(false);
+        }
       }
     },
-    [
-      startDate,
-      endDate,
-      searchTerm,
-      userToken,
-      userInfo.cabang,
-      hasMore,
-      isLoadingMore,
-      isBazaarMode,
-    ],
+    [startDate, endDate, appliedSearch, userToken, userInfo.cabang],
   );
 
+  // Muat ulang dari halaman 1 hanya saat filter berubah
   useEffect(() => {
-    fetchInvoices(1, true);
-  }, [startDate, endDate, fetchInvoices]);
+    pageRef.current = 1;
+    hasMoreRef.current = true;
+    setHasMore(true);
+    fetchInvoices(1);
+  }, [fetchInvoices]);
+
+  // Pencarian ditunda 400 ms supaya tidak memuat tiap huruf
+  useEffect(() => {
+    const timer = setTimeout(() => setAppliedSearch(searchTerm.trim()), 400);
+    return () => clearTimeout(timer);
+  }, [searchTerm]);
 
   const handleSearch = () => {
-    fetchInvoices(1, true);
+    setAppliedSearch(searchTerm.trim());
   };
 
   const onRefresh = () => {
     setIsRefreshing(true);
+    pageRef.current = 1;
+    hasMoreRef.current = true;
     setHasMore(true);
-    fetchInvoices(1, true);
+    fetchInvoices(1);
   };
 
   const handleLoadMore = () => {
-    if (!isLoadingMore && hasMore) {
-      fetchInvoices(page + 1);
-    }
+    fetchInvoices(pageRef.current + 1);
   };
 
   const handleOpenDetail = async invoice => {
@@ -345,38 +371,6 @@ const PenjualanListScreen = ({navigation}) => {
 
   return (
     <SafeAreaView style={styles.container}>
-      <View style={styles.modeContainer}>
-        <TouchableOpacity
-          style={[styles.modeBtn, !isBazaarMode && styles.modeActiveReguler]}
-          onPress={() => {
-            setIsBazaarMode(false);
-            setHasMore(true);
-          }}>
-          <Icon
-            name="store"
-            size={16}
-            color={!isBazaarMode ? '#fff' : '#666'}
-          />
-          <Text
-            style={[styles.modeText, !isBazaarMode && styles.modeTextActive]}>
-            Toko Reguler
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.modeBtn, isBazaarMode && styles.modeActiveBazaar]}
-          onPress={() => {
-            setIsBazaarMode(true);
-            setHasMore(true);
-          }}>
-          <Icon name="tent" size={16} color={isBazaarMode ? '#fff' : '#666'} />
-          <Text
-            style={[styles.modeText, isBazaarMode && styles.modeTextActive]}>
-            Bazaar (K01)
-          </Text>
-        </TouchableOpacity>
-      </View>
-
       <View style={styles.filterContainer}>
         <View style={styles.dateRow}>
           <TouchableOpacity
@@ -469,6 +463,8 @@ const PenjualanListScreen = ({navigation}) => {
             <Text style={styles.emptyText}>Tidak ada data penjualan.</Text>
           }
           ListFooterComponent={renderFooter}
+          onEndReached={handleLoadMore}
+          onEndReachedThreshold={0.4}
         />
       )}
 
@@ -797,40 +793,6 @@ const styles = StyleSheet.create({
     borderRadius: 6,
   },
   closeButtonTextOutline: {color: '#666', fontWeight: 'bold', fontSize: 13},
-
-  modeContainer: {
-    flexDirection: 'row',
-    backgroundColor: '#E0E0E0',
-    margin: 10,
-    marginBottom: 0,
-    borderRadius: 8,
-    padding: 3,
-  },
-  modeBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    borderRadius: 6,
-    gap: 8,
-  },
-  modeActiveReguler: {
-    backgroundColor: '#1976D2',
-    elevation: 2,
-  },
-  modeActiveBazaar: {
-    backgroundColor: '#E65100',
-    elevation: 2,
-  },
-  modeText: {
-    fontSize: 14,
-    fontWeight: 'bold',
-    color: '#666',
-  },
-  modeTextActive: {
-    color: '#fff',
-  },
 });
 
 export default PenjualanListScreen;

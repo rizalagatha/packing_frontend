@@ -49,6 +49,12 @@ const GET_DEADLINE_DAYS = branchCode => {
   return rules[branchCode] || 3;
 };
 
+const RefreshHeaderButton = ({onPress}) => (
+  <TouchableOpacity onPress={onPress} style={styles.headerRefreshBtn}>
+    <Icon name="refresh-cw" size={24} color="#616161" />
+  </TouchableOpacity>
+);
+
 const TerimaSjScreen = ({navigation}) => {
   const {userToken, userInfo} = useContext(AuthContext);
   const [sjHeader, setSjHeader] = useState(null);
@@ -60,22 +66,6 @@ const TerimaSjScreen = ({navigation}) => {
   const [modalMode, setModalMode] = useState('SJ');
   const [isLoadingData, setIsLoadingData] = useState(false);
   const scannerInputRef = useRef(null);
-
-  const totalJenisItem = useMemo(() => items.length, [items]);
-
-  const totalJumlahTerima = useMemo(() => {
-    return items.reduce(
-      (sum, item) => sum + (Number(item.jumlahTerima) || 0),
-      0,
-    );
-  }, [items]);
-
-  const totalSelisih = useMemo(() => {
-    return items.reduce(
-      (sum, item) => sum + (item.jumlahKirim - item.jumlahTerima),
-      0,
-    );
-  }, [items]);
 
   const summary = useMemo(() => {
     const totalJenis = items.length;
@@ -187,11 +177,8 @@ const TerimaSjScreen = ({navigation}) => {
 
   useLayoutEffect(() => {
     navigation.setOptions({
-      headerRight: () => (
-        <TouchableOpacity onPress={handleRefresh} style={{marginRight: 15}}>
-          <Icon name="refresh-cw" size={24} color="#616161" />
-        </TouchableOpacity>
-      ),
+      // eslint-disable-next-line react/no-unstable-nested-components
+      headerRight: () => <RefreshHeaderButton onPress={handleRefresh} />,
     });
   }, [navigation, handleRefresh]);
 
@@ -202,36 +189,43 @@ const TerimaSjScreen = ({navigation}) => {
     }
     const scannedCode = scannedBarcode;
 
-    // Coba cocokkan ke unit_serial dulu (barang serialized, 1 QR = 1 pcs)
+    const isOpen = item => item.jumlahTerima < item.jumlahKirim;
+
+    // 1. Unit berserial (1 QR = 1 pcs)
     let itemIndex = items.findIndex(item => item.unitSerial === scannedCode);
 
-    // Fallback: barang non-serialized (bahan penolong) tetap by barcode+qty
+    // 2. Non-serial: ambil baris pertama yang MASIH BELUM PENUH
+    let matchedAny = itemIndex > -1;
     if (itemIndex === -1) {
-      itemIndex = items.findIndex(
-        item => !item.unitSerial && item.barcode === scannedCode,
-      );
+      const sameBarcode = items
+        .map((item, idx) => ({item, idx}))
+        .filter(({item}) => !item.unitSerial && item.barcode === scannedCode);
+
+      matchedAny = sameBarcode.length > 0;
+      const open = sameBarcode.find(({item}) => isOpen(item));
+      itemIndex = open ? open.idx : -1;
     }
 
-    if (itemIndex > -1) {
-      const newItems = [...items];
-      const currentItem = newItems[itemIndex];
-      if (currentItem.jumlahTerima < currentItem.jumlahKirim) {
-        currentItem.jumlahTerima += 1;
-        setItems(newItems);
-        Toast.show({
-          type: 'success',
-          text1: 'Scan Berhasil',
-          text2: `${currentItem.nama}`,
-        });
-        playSound('success');
-      } else {
-        Toast.show({
-          type: 'info',
-          text1: 'Info',
-          text2: 'Unit ini sudah discan / jumlah terima sudah sesuai.',
-        });
-        playSound('error');
-      }
+    if (itemIndex > -1 && isOpen(items[itemIndex])) {
+      const target = items[itemIndex];
+      setItems(prev =>
+        prev.map((it, idx) =>
+          idx === itemIndex ? {...it, jumlahTerima: it.jumlahTerima + 1} : it,
+        ),
+      );
+      Toast.show({
+        type: 'success',
+        text1: 'Scan Berhasil',
+        text2: `${target.nama}`,
+      });
+      playSound('success');
+    } else if (matchedAny) {
+      Toast.show({
+        type: 'info',
+        text1: 'Info',
+        text2: 'Semua baris barang ini sudah sesuai jumlah kirim.',
+      });
+      playSound('error');
     } else {
       Toast.show({
         type: 'error',
@@ -256,18 +250,6 @@ const TerimaSjScreen = ({navigation}) => {
     } catch (e) {
       console.log('Tidak bisa memutar suara', e);
     }
-  };
-
-  // Fungsi untuk membuka modal pencarian SJ baru
-  const openSjSearch = () => {
-    setModalMode('SJ');
-    setIsModalVisible(true);
-  };
-
-  // Fungsi untuk membuka modal pencarian data pending
-  const openPendingSearch = () => {
-    setModalMode('PENDING');
-    setIsModalVisible(true);
   };
 
   const deadlineStatus = useMemo(() => {
@@ -424,48 +406,46 @@ const TerimaSjScreen = ({navigation}) => {
     ]);
   };
 
-  const renderItem = ({item}) => (
-    <View style={styles.itemContainer}>
-      <View style={styles.itemInfo}>
-        {item.jenisBahan && (
-          <View
+  const renderItem = ({item}) => {
+    const selisih = item.jumlahKirim - item.jumlahTerima;
+
+    return (
+      <View style={styles.itemContainer}>
+        <View style={styles.itemInfo}>
+          {item.jenisBahan && (
+            <View
+              style={[
+                styles.bahanBadge,
+                item.jenisBahan === 'OBAT'
+                  ? styles.bahanBadgeObat
+                  : styles.bahanBadgeLain,
+              ]}>
+              <Text style={styles.bahanBadgeText}>{item.jenisBahan}</Text>
+            </View>
+          )}
+          <Text selectable={true} style={styles.itemName}>
+            {item.nama}
+          </Text>
+          <Text style={styles.itemDetails}>
+            {item.jenisBahan
+              ? `Satuan: ${item.ukuran} | Kode: ${item.kode}`
+              : `Size: ${item.ukuran} | Barcode: ${item.barcode}`}
+          </Text>
+        </View>
+        <View style={styles.qtyContainer}>
+          <Text style={styles.qtyLabel}>Kirim: {item.jumlahKirim}</Text>
+          <Text style={styles.qtyValue}>{item.jumlahTerima}</Text>
+          <Text
             style={[
-              styles.bahanBadge,
-              {
-                backgroundColor:
-                  item.jenisBahan === 'OBAT' ? '#9C27B0' : '#00897B',
-              },
+              styles.qtyLabel,
+              selisih !== 0 ? styles.selisihBeda : styles.selisihOk,
             ]}>
-            <Text style={styles.bahanBadgeText}>{item.jenisBahan}</Text>
-          </View>
-        )}
-        <Text selectable={true} style={styles.itemName}>
-          {item.nama}
-        </Text>
-        <Text style={styles.itemDetails}>
-          {item.jenisBahan
-            ? `Satuan: ${item.ukuran} | Kode: ${item.kode}`
-            : `Size: ${item.ukuran} | Barcode: ${item.barcode}`}
-        </Text>
+            Selisih: {selisih}
+          </Text>
+        </View>
       </View>
-      <View style={styles.qtyContainer}>
-        <Text style={styles.qtyLabel}>Kirim: {item.jumlahKirim}</Text>
-        <Text style={styles.qtyValue}>{item.jumlahTerima}</Text>
-        <Text
-          style={[
-            styles.qtyLabel,
-            {
-              color:
-                item.jumlahKirim - item.jumlahTerima !== 0
-                  ? '#D32F2F'
-                  : '#4CAF50',
-            },
-          ]}>
-          Selisih: {item.jumlahKirim - item.jumlahTerima}
-        </Text>
-      </View>
-    </View>
-  );
+    );
+  };
 
   return (
     <SafeAreaView style={styles.container}>
@@ -491,12 +471,7 @@ const TerimaSjScreen = ({navigation}) => {
               {new Date(item.tanggal).toLocaleDateString('id-ID')}
             </Text>
             {item.pl_nomor && (
-              <View
-                style={{
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  marginTop: 2,
-                }}>
+              <View style={styles.packingRow}>
                 <Icon name="package" size={12} color="#1976D2" />
                 <Text style={styles.itemPacking}>
                   {' '}
@@ -509,9 +484,9 @@ const TerimaSjScreen = ({navigation}) => {
       />
 
       <View style={styles.headerForm}>
-        <View style={{flexDirection: 'row'}}>
+        <View style={styles.headerButtonRow}>
           <TouchableOpacity
-            style={[styles.lookupButton, {flex: 1}]}
+            style={[styles.lookupButton, styles.flex1]}
             onPress={() => {
               setModalMode('SJ');
               setIsModalVisible(true);
@@ -531,7 +506,7 @@ const TerimaSjScreen = ({navigation}) => {
             </Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.loadPendingButton, {marginLeft: 10}]}
+            style={[styles.loadPendingButton, styles.loadPendingBtnGap]}
             onPress={() => {
               setModalMode('PENDING');
               setIsModalVisible(true);
@@ -541,7 +516,7 @@ const TerimaSjScreen = ({navigation}) => {
           </TouchableOpacity>
         </View>
         {sjHeader && (
-          <View style={{marginTop: 8}}>
+          <View style={styles.headerInfoBox}>
             <Text style={styles.headerDetails}>
               Dari: {sjHeader.gudang_asal_nama} ({sjHeader.gudang_asal_kode})
             </Text>
@@ -636,6 +611,13 @@ const TerimaSjScreen = ({navigation}) => {
           </View>
         )}
       </View>
+
+      {isLoadingData && (
+        <View style={styles.loadingOverlay}>
+          <ActivityIndicator size="large" color="#fff" />
+          <Text style={styles.loadingText}>Memuat Surat Jalan...</Text>
+        </View>
+      )}
     </SafeAreaView>
   );
 };
@@ -765,6 +747,24 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: 'bold',
   },
+  headerRefreshBtn: {marginRight: 15},
+  bahanBadgeObat: {backgroundColor: '#9C27B0'},
+  bahanBadgeLain: {backgroundColor: '#00897B'},
+  selisihOk: {color: '#4CAF50'},
+  selisihBeda: {color: '#D32F2F'},
+  packingRow: {flexDirection: 'row', alignItems: 'center', marginTop: 2},
+  headerButtonRow: {flexDirection: 'row'},
+  flex1: {flex: 1},
+  loadPendingBtnGap: {marginLeft: 10},
+  headerInfoBox: {marginTop: 8},
+  loadingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 999,
+  },
+  loadingText: {color: '#fff', marginTop: 10, fontWeight: 'bold'},
 });
 
 export default TerimaSjScreen;
