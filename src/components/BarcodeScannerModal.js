@@ -22,7 +22,8 @@ const BarcodeScannerModal = ({
   onClose,
   onScanned,
   status,
-  cartCount = 0,
+  cartCount,
+  resultContent,
 }) => {
   const device = useCameraDevice('back');
   const [hasPermission, setHasPermission] = useState(false);
@@ -160,10 +161,14 @@ const BarcodeScannerModal = ({
           <TouchableOpacity style={styles.roundBtn} onPress={onClose}>
             <Icon name="x" size={22} color="#fff" />
           </TouchableOpacity>
-          <View style={styles.cartPill}>
-            <Icon name="shopping-cart" size={14} color="#fff" />
-            <Text style={styles.cartPillText}>{cartCount} item</Text>
-          </View>
+          {cartCount !== undefined && cartCount !== null ? (
+            <View style={styles.cartPill}>
+              <Icon name="shopping-cart" size={14} color="#fff" />
+              <Text style={styles.cartPillText}>{cartCount} item</Text>
+            </View>
+          ) : (
+            <View />
+          )}
           <TouchableOpacity
             style={styles.roundBtn}
             onPress={() => setTorchOn(prev => !prev)}>
@@ -172,6 +177,7 @@ const BarcodeScannerModal = ({
         </View>
 
         <View style={styles.bottomBar}>
+          {resultContent || null}
           {status ? (
             <View
               style={[
@@ -253,9 +259,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   roundBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'center',
     alignItems: 'center',

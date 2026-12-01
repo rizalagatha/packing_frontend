@@ -16,11 +16,13 @@ import {
   StatusBar,
   Animated,
   TouchableWithoutFeedback,
-  Modal, // Import Modal
-  ActivityIndicator, // Import ActivityIndicator
-  FlatList, // Import FlatList
-  ToastAndroid, // Import ToastAndroid
-  Alert, // Import Alert
+  Modal,
+  ActivityIndicator,
+  FlatList,
+  ToastAndroid,
+  Alert,
+  TextInput,
+  Platform,
 } from 'react-native';
 import {AuthContext} from '../context/AuthContext';
 import Icon from 'react-native-vector-icons/Feather';
@@ -50,6 +52,23 @@ const formatRupiah = angka => {
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,
   }).format(roundedValue);
+};
+
+const STATUS_BAR_H =
+  Platform.OS === 'android' ? StatusBar.currentHeight || 24 : 44;
+
+const getGreeting = () => {
+  const h = new Date().getHours();
+  if (h < 11) {
+    return 'Selamat pagi,';
+  }
+  if (h < 15) {
+    return 'Selamat siang,';
+  }
+  if (h < 18) {
+    return 'Selamat sore,';
+  }
+  return 'Selamat malam,';
 };
 
 // --- KOMPONEN TERPISAH (Copy dari ManagementDashboardScreen) ---
@@ -269,7 +288,7 @@ const MenuItem = ({item, isGrid}) => (
         <Text style={styles.menuBadgeText}>{item.badgeCount}</Text>
       </View>
     )}
-    <Icon name="chevron-right" size={20} color="#E0E0E0" />
+    <Icon name="chevron-right" size={20} color="#B0BEC5" />
   </BouncyButton>
 );
 
@@ -324,6 +343,22 @@ const DashboardScreen = ({navigation}) => {
     const branch = userInfo?.cabang;
     return !!branch && (branch.startsWith('K') || branch === 'SL1');
   }, [userInfo]);
+
+  const scrollY = useRef(new Animated.Value(0)).current;
+  const [isCompact, setIsCompact] = useState(false);
+  const [menuQuery, setMenuQuery] = useState('');
+
+  const handleScroll = useMemo(
+    () =>
+      Animated.event([{nativeEvent: {contentOffset: {y: scrollY}}}], {
+        useNativeDriver: true,
+        listener: e => {
+          const compact = e.nativeEvent.contentOffset.y > 80;
+          setIsCompact(prev => (prev === compact ? prev : compact));
+        },
+      }),
+    [scrollY],
+  );
 
   // User stok opname: kode berawalan SO (SO1, dst). Hanya boleh menu Stok Opname.
   const isSoUser = useMemo(
@@ -825,19 +860,42 @@ const DashboardScreen = ({navigation}) => {
     allowed: isSoUser ? m.title === 'Stok Opname' : m.allowed,
   }));
 
+  const q = menuQuery.trim().toLowerCase();
+  const allowedCount = visibleMenus.filter(m => m.allowed).length;
+
   // Logic Quick Access (Ambil 4 menu pertama yang allowed)
   const quickAccessMenus = visibleMenus.filter(m => m.allowed).slice(0, 4);
 
-  // Logic Grouping untuk List di Bawah
+  // Logic Grouping untuk List di Bawah (ikut filter pencarian)
   const groupedMenus = visibleMenus.reduce((acc, menu) => {
-    if (menu.allowed) {
-      if (!acc[menu.group]) {
-        acc[menu.group] = [];
-      }
-      acc[menu.group].push(menu);
+    if (!menu.allowed) {
+      return acc;
     }
+    if (q && !`${menu.title} ${menu.desc || ''}`.toLowerCase().includes(q)) {
+      return acc;
+    }
+    if (!acc[menu.group]) {
+      acc[menu.group] = [];
+    }
+    acc[menu.group].push(menu);
     return acc;
   }, {});
+
+  const compactOpacity = scrollY.interpolate({
+    inputRange: [60, 110],
+    outputRange: [0, 1],
+    extrapolate: 'clamp',
+  });
+  const compactTranslate = scrollY.interpolate({
+    inputRange: [60, 110],
+    outputRange: [-12, 0],
+    extrapolate: 'clamp',
+  });
+  const heroOpacity = scrollY.interpolate({
+    inputRange: [0, 100],
+    outputRange: [1, 0],
+    extrapolate: 'clamp',
+  });
 
   const leftPaneContent = (
     <>
@@ -848,7 +906,7 @@ const DashboardScreen = ({navigation}) => {
               styles.greetingLight,
               isTablet && styles.greetingLightTablet,
             ]}>
-            Halo,
+            {getGreeting()}
           </Text>
           <Text
             style={[
@@ -894,14 +952,48 @@ const DashboardScreen = ({navigation}) => {
 
   const rightPaneContent = (
     <>
-      {Object.keys(groupedMenus).map((group, index) => (
-        <View key={index} style={styles.sectionContainer}>
-          <Text style={styles.sectionTitle}>{group}</Text>
-          {groupedMenus[group].map((menu, idx) => (
-            <MenuItem key={idx} item={menu} />
+      {allowedCount > 6 && (
+        <View style={styles.searchBox}>
+          <Icon name="search" size={16} color="#78909C" />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Cari menu..."
+            placeholderTextColor="#90A4AE"
+            value={menuQuery}
+            onChangeText={setMenuQuery}
+            returnKeyType="search"
+          />
+          {menuQuery.length > 0 && (
+            <TouchableOpacity onPress={() => setMenuQuery('')}>
+              <Icon name="x" size={18} color="#78909C" />
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
+
+      {Object.keys(groupedMenus).map(group => (
+        <View key={group} style={styles.sectionContainer}>
+          <View style={styles.sectionHeader}>
+            <View style={styles.sectionAccent} />
+            <Text style={styles.sectionTitle}>{group}</Text>
+            <Text style={styles.sectionCount}>
+              {groupedMenus[group].length}
+            </Text>
+          </View>
+          {groupedMenus[group].map(menu => (
+            <MenuItem key={menu.title} item={menu} />
           ))}
         </View>
       ))}
+
+      {q !== '' && Object.keys(groupedMenus).length === 0 && (
+        <View style={styles.emptySearch}>
+          <Icon name="search" size={36} color="#CFD8DC" />
+          <Text style={styles.emptySearchText}>
+            {`Menu "${menuQuery}" tidak ditemukan`}
+          </Text>
+        </View>
+      )}
     </>
   );
 
@@ -939,57 +1031,94 @@ const DashboardScreen = ({navigation}) => {
       ) : (
         // ================= LAYOUT HP: ATAS-BAWAH (LAMA, TIDAK BERUBAH) =================
         <>
-          <View style={styles.headerWrapper}>
+          <Animated.ScrollView
+            style={styles.phoneScroll}
+            contentContainerStyle={styles.phoneScrollContent}
+            onScroll={handleScroll}
+            scrollEventThrottle={16}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}>
             <LinearGradient
               colors={['#C62828', '#EF5350']}
               start={{x: 0, y: 0}}
               end={{x: 1, y: 1}}
-              style={styles.gradientHeader}>
-              <View style={styles.headerContent}>
-                <View>
-                  <Text style={styles.greetingLight}>Halo,</Text>
-                  <Text
-                    style={[styles.usernameBig, usernameMaxWidthStyle]}
-                    numberOfLines={1}>
-                    {userInfo?.nama || 'User'}
-                  </Text>
-                  <View style={styles.branchBadge}>
-                    <Icon name="map-pin" size={12} color="#fff" />
-                    <Text style={styles.branchText}>
-                      {userInfo?.cabang || 'Unknown'}
+              style={styles.heroHeader}>
+              <Animated.View style={{opacity: heroOpacity}}>
+                <View style={styles.headerContent}>
+                  <View style={styles.flexShrink}>
+                    <Text style={styles.greetingLight}>{getGreeting()}</Text>
+                    <Text
+                      style={[styles.usernameBig, usernameMaxWidthStyle]}
+                      numberOfLines={1}>
+                      {userInfo?.nama || 'User'}
                     </Text>
+                    <View style={styles.branchBadge}>
+                      <Icon name="map-pin" size={12} color="#fff" />
+                      <Text style={styles.branchText}>
+                        {userInfo?.cabang || 'Unknown'}
+                      </Text>
+                    </View>
+                  </View>
+                  <TouchableOpacity onPress={logout} style={styles.logoutBtn}>
+                    <Icon name="log-out" size={20} color="#fff" />
+                  </TouchableOpacity>
+                </View>
+              </Animated.View>
+            </LinearGradient>
+
+            <View style={styles.phoneBody}>
+              {quickAccessMenus.length > 0 && q === '' && (
+                <View style={styles.quickAccessCard}>
+                  <Text style={styles.quickAccessLabel}>Akses Cepat</Text>
+                  <View style={styles.quickAccessRow}>
+                    {quickAccessMenus.map(item => (
+                      <QuickAccessItem
+                        key={item.title}
+                        item={item}
+                        isTablet={false}
+                      />
+                    ))}
                   </View>
                 </View>
-                <TouchableOpacity onPress={logout} style={styles.logoutBtn}>
-                  <Icon name="log-out" size={20} color="#fff" />
-                </TouchableOpacity>
-              </View>
-            </LinearGradient>
-          </View>
+              )}
 
-          <ScrollView
-            style={styles.contentContainer}
-            contentContainerStyle={styles.scrollContent}
-            showsVerticalScrollIndicator={false}>
-            {quickAccessMenus.length > 0 && (
-              <View style={styles.quickAccessCard}>
-                <Text
-                  style={[
-                    styles.quickAccessLabel,
-                    isTablet && styles.quickAccessLabelTablet,
-                  ]}>
-                  Akses Cepat
+              {rightPaneContent}
+            </View>
+          </Animated.ScrollView>
+
+          {/* Bar ringkas: muncul saat digulir, menutup area status bar */}
+          <Animated.View
+            style={[
+              styles.compactBar,
+              {
+                opacity: compactOpacity,
+                transform: [{translateY: compactTranslate}],
+              },
+            ]}
+            pointerEvents={isCompact ? 'auto' : 'none'}>
+            <LinearGradient
+              colors={['#C62828', '#E53935']}
+              start={{x: 0, y: 0}}
+              end={{x: 1, y: 0}}
+              style={styles.compactGradient}>
+              <View style={styles.compactInfo}>
+                <Text style={styles.compactName} numberOfLines={1}>
+                  {userInfo?.nama || 'User'}
                 </Text>
-                <View style={styles.quickAccessRow}>
-                  {quickAccessMenus.map((item, index) => (
-                    <QuickAccessItem key={index} item={item} isTablet={false} />
-                  ))}
+                <View style={styles.compactBranch}>
+                  <Icon name="map-pin" size={11} color="#fff" />
+                  <Text style={styles.compactBranchText}>
+                    {userInfo?.cabang || '-'}
+                  </Text>
                 </View>
               </View>
-            )}
-
-            {rightPaneContent}
-          </ScrollView>
+              <TouchableOpacity
+                onPress={logout}
+                style={[styles.logoutBtn, styles.compactLogout]}>
+                <Icon name="log-out" size={18} color="#fff" />
+              </TouchableOpacity>
+            </LinearGradient>
+          </Animated.View>
         </>
       )}
 
@@ -1077,16 +1206,7 @@ const styles = StyleSheet.create({
   container: {flex: 1, backgroundColor: '#F5F7FA'},
 
   // HEADER
-  gradientHeader: {
-    flex: 1,
-    paddingTop: 60,
-    paddingHorizontal: 24,
-    // Radius bawah dihilangkan agar menyatu dengan floating card
-    // atau biarkan radius jika ingin floating card terlihat 'terpisah'
-    borderBottomLeftRadius: 30,
-    borderBottomRightRadius: 30,
-    justifyContent: 'flex-start',
-  },
+
   headerContent: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -1125,23 +1245,15 @@ const styles = StyleSheet.create({
     marginTop: 5,
   },
 
-  // CONTENT
-  contentContainer: {
-    flex: 1,
-    marginTop: -100, // TARIK LEBIH TINGGI AGAR QUICK ACCESS NAIK
-    paddingHorizontal: 20,
-  },
-
   // --- STYLE BARU: FLOATING QUICK ACCESS ---
   quickAccessCard: {
     backgroundColor: '#fff',
     borderRadius: 20,
     padding: 20,
-    marginBottom: 24,
-    // Efek Floating Mewah
-    shadowColor: '#1565C0', // Shadow warna biru
+    marginBottom: 20,
+    shadowColor: '#B71C1C',
     shadowOffset: {width: 0, height: 8},
-    shadowOpacity: 0.15,
+    shadowOpacity: 0.18,
     shadowRadius: 12,
     elevation: 8,
   },
@@ -1180,11 +1292,9 @@ const styles = StyleSheet.create({
   // LIST MENU STYLE
   sectionContainer: {marginBottom: 20},
   sectionTitle: {
-    fontSize: 14,
+    fontSize: 13,
     fontWeight: 'bold',
-    color: '#546E7A', // Kembali ke abu-abu gelap karena background pasti putih
-    marginBottom: 10,
-    marginLeft: 4,
+    color: '#455A64',
     textTransform: 'uppercase',
     letterSpacing: 1,
   },
@@ -1211,7 +1321,7 @@ const styles = StyleSheet.create({
   },
   menuTextContainer: {flex: 1},
   menuTitle: {fontSize: 16, fontWeight: 'bold', color: '#37474F'},
-  menuDesc: {fontSize: 12, color: '#90A4AE', marginTop: 2},
+  menuDesc: {fontSize: 12, color: '#607D8B', marginTop: 2},
   emptyState: {alignItems: 'center', marginTop: 100},
 
   // --- STYLE MODAL OTORISASI (COPY DARI MANAGEMENT DASHBOARD) ---
@@ -1439,15 +1549,6 @@ const styles = StyleSheet.create({
     marginLeft: 10,
   },
 
-  headerWrapper: {
-    height: 280,
-    overflow: 'hidden',
-  },
-
-  scrollContent: {
-    paddingBottom: 50,
-  },
-
   modalContentLarge: {
     height: '80%',
   },
@@ -1561,6 +1662,102 @@ const styles = StyleSheet.create({
   quickAccessLabelTablet: {
     color: 'rgba(255,255,255,0.9)',
   },
+
+  // --- HP: HEADER IKUT SCROLL + BAR RINGKAS ---
+  heroHeader: {
+    paddingTop: STATUS_BAR_H + 30,
+    paddingBottom: 70,
+    paddingHorizontal: 24,
+    borderBottomLeftRadius: 30,
+    borderBottomRightRadius: 30,
+  },
+  phoneScroll: {flex: 1},
+  phoneScrollContent: {paddingBottom: 110},
+  phoneBody: {marginTop: -48, paddingHorizontal: 20},
+  compactBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 50,
+    elevation: 10,
+  },
+  compactGradient: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: STATUS_BAR_H + 6,
+    paddingBottom: 12,
+    paddingHorizontal: 20,
+    borderBottomLeftRadius: 20,
+    borderBottomRightRadius: 20,
+  },
+  compactInfo: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginRight: 10,
+  },
+  compactName: {
+    flexShrink: 1,
+    color: '#fff',
+    fontSize: 17,
+    fontWeight: 'bold',
+  },
+  compactBranch: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: 'rgba(255,255,255,0.25)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 14,
+  },
+  compactBranchText: {color: '#fff', fontSize: 11, fontWeight: '700'},
+  compactLogout: {marginTop: 0, padding: 9},
+
+  // --- PENCARIAN MENU & JUDUL BAGIAN ---
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    height: 46,
+    marginBottom: 18,
+    borderWidth: 1,
+    borderColor: '#ECEFF1',
+    elevation: 1,
+  },
+  searchInput: {flex: 1, fontSize: 14, color: '#37474F', padding: 0},
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 10,
+    marginLeft: 4,
+  },
+  sectionAccent: {
+    width: 4,
+    height: 16,
+    borderRadius: 2,
+    backgroundColor: '#C62828',
+    marginRight: 8,
+  },
+  sectionCount: {
+    marginLeft: 8,
+    fontSize: 11,
+    fontWeight: 'bold',
+    color: '#C62828',
+    backgroundColor: '#FFEBEE',
+    paddingHorizontal: 8,
+    paddingVertical: 1,
+    borderRadius: 10,
+    overflow: 'hidden',
+  },
+  emptySearch: {alignItems: 'center', marginTop: 40},
+  emptySearchText: {marginTop: 10, color: '#78909C', fontSize: 14},
 });
 
 export default DashboardScreen;

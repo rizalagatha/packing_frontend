@@ -25,8 +25,6 @@ import {
   ToastAndroid,
 } from 'react-native';
 import Icon from 'react-native-vector-icons/Feather';
-import LinearGradient from 'react-native-linear-gradient';
-import {LineChart} from 'react-native-chart-kit';
 import {AuthContext} from '../context/AuthContext';
 import DeviceInfo from 'react-native-device-info';
 import EmptyStockModal from '../components/EmptyStockModal';
@@ -55,6 +53,45 @@ import {
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
 const DRAWER_WIDTH = Math.min(SCREEN_WIDTH * 0.75, 320); // Cap di 320 supaya tidak kebesaran di tablet
+const C = {
+  navy: '#0B2559',
+  blue: '#1F5FD6',
+  paper: '#F2F5FA',
+  ink: '#0F1E36',
+  muted: '#5B6B85',
+  line: '#DCE4F0',
+  track: '#E4EAF5',
+  tint: '#E6EEFB',
+  onNavyMuted: '#9FB6E3',
+  bad: '#C62828',
+  toneBlue: {fg: '#1F5FD6', bg: '#E6EEFB'},
+  toneWarn: {fg: '#B45309', bg: '#FEF3C7'},
+  toneBad: {fg: '#C62828', bg: '#FDECEA'},
+  toneGood: {fg: '#15803D', bg: '#E7F5EC'},
+};
+
+const formatCompact = n => {
+  const v = Number(n) || 0;
+  if (v >= 1e9) {
+    return `${(v / 1e9).toFixed(1).replace('.', ',')} M`;
+  }
+  if (v >= 1e6) {
+    return `${(v / 1e6).toFixed(1).replace('.', ',')} jt`;
+  }
+  if (v >= 1e3) {
+    return `${Math.round(v / 1e3)} rb`;
+  }
+  return String(Math.round(v));
+};
+
+const pctText = v => (Number(v) || 0).toFixed(1).replace('.', ',');
+
+// Posisi hari ini dalam bulan berjalan (0-100), patokan linear
+const getMonthPace = () => {
+  const d = new Date();
+  const daysInMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  return (d.getDate() / daysInMonth) * 100;
+};
 
 // Helper Format Rupiah (Updated: Tanpa Desimal)
 const formatRupiah = angka => {
@@ -109,42 +146,102 @@ const CountUp = ({value, formatter, style}) => {
   );
 };
 
-const AnimatedBar = ({percentage, color, height = 10, style}) => {
-  const widthAnim = useRef(new Animated.Value(0)).current;
+// Bar progres dengan garis patokan opsional
+const PaceBar = ({value, pace, color, height = 8}) => {
+  const w = useRef(new Animated.Value(0)).current;
+  const safe = Math.min(Math.max(Number(value) || 0, 0), 100);
 
   useEffect(() => {
-    Animated.timing(widthAnim, {
-      toValue: percentage > 100 ? 100 : percentage,
-      duration: 1200,
+    Animated.timing(w, {
+      toValue: safe,
+      duration: 900,
       useNativeDriver: false,
       easing: Easing.out(Easing.cubic),
     }).start();
-  }, [percentage, widthAnim]);
+  }, [safe, w]);
 
   return (
-    <View
-      style={[
-        style,
-        styles.progressBarContainer,
-        {
-          height,
-          borderRadius: height / 2,
-        },
-      ]}>
+    <View style={[styles.mdTrack, {height, borderRadius: height / 2}]}>
       <Animated.View
         style={[
-          styles.fullHeight,
+          styles.mdFill,
           {
             backgroundColor: color,
             borderRadius: height / 2,
-            width: widthAnim.interpolate({
+            width: w.interpolate({
               inputRange: [0, 100],
               outputRange: ['0%', '100%'],
             }),
           },
         ]}
       />
+      {pace != null && <View style={[styles.mdPaceTick, {left: `${pace}%`}]} />}
     </View>
+  );
+};
+
+// Batang 7 hari untuk di dalam hero
+const WeekBars = ({labels, data}) => {
+  const max = Math.max(...data, 1);
+  return (
+    <View style={styles.mdWeekRow}>
+      {data.map((v, i) => {
+        const isToday = i === data.length - 1;
+        return (
+          <View key={i} style={styles.mdWeekCol}>
+            <View style={styles.mdWeekBarArea}>
+              <View
+                style={[
+                  styles.mdWeekBar,
+                  isToday && styles.mdWeekBarToday,
+                  {height: `${Math.max((v / max) * 100, 4)}%`},
+                ]}
+              />
+            </View>
+            <Text
+              style={[styles.mdWeekLabel, isToday && styles.mdWeekLabelToday]}>
+              {labels[i] || ''}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+};
+
+const AttentionRow = ({
+  icon,
+  tone,
+  title,
+  value,
+  loading,
+  onPress,
+  divider,
+}) => {
+  const Wrap = onPress ? TouchableOpacity : View;
+  const wrapProps = onPress ? {onPress, activeOpacity: 0.6} : {};
+  return (
+    <Wrap style={[styles.mdRow, divider && styles.mdRowDivider]} {...wrapProps}>
+      <View style={[styles.mdRowIcon, {backgroundColor: tone.bg}]}>
+        <Icon name={icon} size={16} color={tone.fg} />
+      </View>
+      <View style={styles.mdRowBody}>
+        <Text style={styles.mdRowTitle}>{title}</Text>
+      </View>
+      {loading ? (
+        <ActivityIndicator size="small" color={tone.fg} />
+      ) : (
+        <Text style={[styles.mdRowValue, {color: tone.fg}]}>{value}</Text>
+      )}
+      {onPress ? (
+        <Icon
+          name="chevron-right"
+          size={18}
+          color={C.muted}
+          style={styles.marginLeft4}
+        />
+      ) : null}
+    </Wrap>
   );
 };
 
@@ -435,7 +532,7 @@ const BranchSelectorModal = ({
 
 const ManagementDashboardScreen = ({navigation}) => {
   const route = useRoute();
-  const {width: winWidth, isTablet} = useResponsive();
+  const {isTablet} = useResponsive();
   const {userInfo, userToken, logout} = useContext(AuthContext);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -560,6 +657,8 @@ const ManagementDashboardScreen = ({navigation}) => {
 
   const [visitorModalVisible, setVisitorModalVisible] = useState(false);
   const [visitorData, setVisitorData] = useState([]);
+  const [attrTab, setAttrTab] = useState('kain');
+  const [showAllMinus, setShowAllMinus] = useState(false);
   const [loadingVisitor, setLoadingVisitor] = useState(false);
 
   const isMounted = useRef(true);
@@ -676,71 +775,6 @@ const ManagementDashboardScreen = ({navigation}) => {
     });
   }, [navigation, showSidebar, openDrawer]); // [FIX] Update dependency
 
-  // --- FETCH FUNCTIONS ---
-  const fetchTodayStats = useCallback(
-    async (filter = 'ALL') => {
-      try {
-        const branchParam = filter === 'ALL' ? '' : filter; // Backend minta string kosong atau kode
-        const res = await getDashboardTodayStatsApi(userToken, branchParam);
-        if (isMounted.current) {
-          setTodayStats({
-            sales: res.data.todaySales || 0,
-            qty: Number(res.data.todayQty || 0),
-            trx: Number(res.data.todayTransactions || 0),
-            visits: Number(res.data.todayVisits || 0),
-          });
-          setLoadingStats(false);
-        }
-      } catch (error) {
-        console.log('Err Stats:', error.message);
-        if (isMounted.current) {
-          setLoadingStats(false);
-        }
-      }
-    },
-    [userToken],
-  );
-
-  const fetchPiutang = useCallback(
-    async (filter = 'ALL') => {
-      try {
-        const branchParam = filter === 'ALL' ? '' : filter;
-        const res = await getDashboardPiutangApi(userToken, branchParam);
-        if (isMounted.current) {
-          setPiutang(res.data.totalSisaPiutang || 0);
-          setLoadingPiutang(false);
-        }
-      } catch (error) {
-        console.log('Err Piutang:', error.message);
-        if (isMounted.current) {
-          setLoadingPiutang(false);
-        }
-      }
-    },
-    [userToken],
-  );
-
-  const fetchPiutangList = useCallback(async () => {
-    if (userInfo.cabang !== 'KDC') {
-      if (isMounted.current) {
-        setLoadingPiutangList(false);
-      }
-      return;
-    }
-    try {
-      const res = await getDashboardPiutangPerCabangApi(userToken);
-      if (isMounted.current) {
-        setPiutangList(res.data || []);
-        setLoadingPiutangList(false);
-      }
-    } catch (error) {
-      console.log('Err Piutang List:', error.message);
-      if (isMounted.current) {
-        setLoadingPiutangList(false);
-      }
-    }
-  }, [userToken, userInfo.cabang]);
-
   const handleOpenDetail = async branch => {
     setSelectedBranch({kode: branch.cabang_kode, nama: branch.cabang_nama});
     setDetailModalVisible(true);
@@ -772,29 +806,31 @@ const ManagementDashboardScreen = ({navigation}) => {
           .toISOString()
           .split('T')[0];
 
-        // LOG DEBUG: Pastikan filter yang dikirim benar
-        console.log('Fetching Chart with Filter:', filter);
-
         const res = await getDashboardSalesChartApi(
           {
             startDate,
             endDate,
             groupBy: 'day',
-            cabang: filter, // <--- PENTING: Backend harus terima ini
+            cabang: filter,
           },
           userToken,
         );
 
-        if (isMounted.current && res.data?.length > 0) {
+        if (!isMounted.current) {
+          return;
+        }
+        if (res.data?.length > 0) {
           setSalesChart({
             labels: res.data.map(d => {
               const dt = new Date(d.tanggal);
               return `${dt.getDate()}/${dt.getMonth() + 1}`;
             }),
-            data: res.data.map(d => d.total),
+            data: res.data.map(d => Number(d.total) || 0),
           });
-          setLoadingChart(false);
+        } else {
+          setSalesChart({labels: [], data: [0]});
         }
+        setLoadingChart(false);
       } catch (e) {
         if (isMounted.current) {
           setLoadingChart(false);
@@ -803,49 +839,6 @@ const ManagementDashboardScreen = ({navigation}) => {
     },
     [userToken], // Dependency aman
   );
-
-  const fetchTargetSummary = useCallback(
-    async (filter = 'ALL') => {
-      try {
-        const branchParam = filter === 'ALL' ? '' : filter;
-        const res = await getDashboardTargetSummaryApi(userToken, branchParam);
-        if (isMounted.current) {
-          setTargetSummary({
-            nominal: Number(res.data.nominal || 0),
-            target: Number(res.data.target || 0),
-          });
-          setLoadingTarget(false);
-        }
-      } catch (error) {
-        console.log('Err Target:', error.message);
-        if (isMounted.current) {
-          setLoadingTarget(false);
-        }
-      }
-    },
-    [userToken],
-  );
-
-  const fetchBranchPerformance = useCallback(async () => {
-    if (userInfo.cabang !== 'KDC') {
-      if (isMounted.current) {
-        setLoadingBranch(false);
-      }
-      return;
-    }
-    try {
-      const res = await getDashboardBranchPerformanceApi(userToken);
-      if (isMounted.current) {
-        setBranchPerformance(res.data || []);
-        setLoadingBranch(false);
-      }
-    } catch (error) {
-      console.log('Err Branch:', error.message);
-      if (isMounted.current) {
-        setLoadingBranch(false);
-      }
-    }
-  }, [userToken, userInfo.cabang]);
 
   const fetchBranches = useCallback(async () => {
     try {
@@ -921,49 +914,7 @@ const ManagementDashboardScreen = ({navigation}) => {
       setLoadingTrends(true);
       setLoadingNegativeStock(true);
 
-      // 1. Fetch Performance (PORT 8000) - INI TERSANGKA UTAMANYA
-      if (userInfo.cabang === 'KDC') {
-        console.log('[LOG] Requesting Branch Performance to Port 8000...');
-        getDashboardBranchPerformanceApi(userToken)
-          .then(res => {
-            console.log(
-              '[LOG] SUCCESS Port 8000: Data Received',
-              res.data?.length,
-              'rows',
-            );
-            if (isMounted.current) {
-              setBranchPerformance(res.data || []);
-              setLoadingBranch(false);
-            }
-          })
-          .catch(err => {
-            console.error('[ERROR] Port 8000 FAILED:', err.message);
-            if (err.response) {
-              console.error(
-                '[ERROR] Details:',
-                err.response.status,
-                err.response.data,
-              );
-              // Jika status 401, berarti JWT Secret masih belum sinkron atau token kadaluarsa
-              if (err.response.status === 401) {
-                Alert.alert(
-                  'Auth Error 8000',
-                  'Token ditolak Port 8000. Coba logout dan login kembali.',
-                );
-              }
-            } else {
-              // Jika Network Error, berarti Port 8000 tertutup firewall
-              Alert.alert(
-                'Network Error 8000',
-                'Tidak bisa akses Port 8000. Cek Firewall Server.',
-              );
-            }
-            if (isMounted.current) {
-              setLoadingBranch(false);
-            }
-          });
-      }
-
+      // 1. Fetch Performance (PORT 8000) - INI TERSANGKA
       // Call APIs with Filter
       const filterParam = currentFilter === 'ALL' ? '' : currentFilter; // Backend handle 'ALL' or empty string
 
@@ -1052,6 +1003,26 @@ const ManagementDashboardScreen = ({navigation}) => {
               setLoadingPiutangList(false);
             }
           });
+
+          setLoadingBranch(true);
+          getDashboardBranchPerformanceApi(userToken)
+            .then(res => {
+              if (isMounted.current) {
+                setBranchPerformance(res.data || []);
+                setLoadingBranch(false);
+              }
+            })
+            .catch(() => setLoadingBranch(false));
+
+          setLoadingPiutangList(true);
+          getDashboardPiutangPerCabangApi(userToken)
+            .then(res => {
+              if (isMounted.current) {
+                setPiutangList(res.data || []);
+                setLoadingPiutangList(false);
+              }
+            })
+            .catch(() => setLoadingPiutangList(false));
         }
       }
     },
@@ -1080,28 +1051,16 @@ const ManagementDashboardScreen = ({navigation}) => {
     setBranchSelectorVisible(false);
   };
 
-  const onRefresh = useCallback(async () => {
+  const onRefresh = useCallback(() => {
     setRefreshing(true);
-    await Promise.all([
-      fetchTodayStats(),
-      fetchPiutang(),
-      fetchChart(),
-      fetchTargetSummary(),
-      fetchTopProducts(),
-      userInfo.cabang === 'KDC' ? fetchBranchPerformance() : Promise.resolve(),
-      userInfo.cabang === 'KDC' ? fetchPiutangList() : Promise.resolve(),
-    ]);
-    setRefreshing(false);
-  }, [
-    fetchTodayStats,
-    fetchPiutang,
-    fetchChart,
-    fetchTargetSummary,
-    fetchBranchPerformance,
-    fetchPiutangList,
-    userInfo.cabang,
-    fetchTopProducts,
-  ]);
+    loadAllData(dashboardBranchFilter);
+    // loadAllData tidak mengembalikan promise; spinner per-section yang menunjukkan progres
+    setTimeout(() => {
+      if (isMounted.current) {
+        setRefreshing(false);
+      }
+    }, 800);
+  }, [loadAllData, dashboardBranchFilter]);
 
   // 1. Fetch Pending Requests
   const fetchPendingAuth = useCallback(async () => {
@@ -1133,6 +1092,12 @@ const ManagementDashboardScreen = ({navigation}) => {
       }
     }
   }, [userToken]);
+
+  useEffect(() => {
+    if (canAuthorize && userToken) {
+      fetchPendingAuth();
+    }
+  }, [canAuthorize, userToken, fetchPendingAuth]);
 
   const handleOpenVisitorStats = async () => {
     setVisitorModalVisible(true);
@@ -1238,26 +1203,6 @@ const ManagementDashboardScreen = ({navigation}) => {
       } finally {
         if (isMounted.current) {
           setProcessingAuth(null);
-        }
-      }
-    },
-    [userToken],
-  );
-
-  // Fetch Top Products
-  const fetchTopProducts = useCallback(
-    async (filter = 'ALL') => {
-      try {
-        // Jika user KDC dan mau filter cabang tertentu, bisa dioper di parameter ke-2
-        const res = await getDashboardTopSellingApi(userToken, filter);
-        if (isMounted.current) {
-          setTopProducts(res.data.data || []);
-          setLoadingTopProducts(false);
-        }
-      } catch (error) {
-        console.log('Err Top Products:', error.message);
-        if (isMounted.current) {
-          setLoadingTopProducts(false);
         }
       }
     },
@@ -1402,502 +1347,11 @@ const ManagementDashboardScreen = ({navigation}) => {
   // };
 
   // --- RENDER COMPONENTS ---
-
-  const chartWidth = isTablet ? Math.min(winWidth, 900) - 48 : winWidth - 48;
-
   const scrollContentWrapperStyle = isTablet
     ? styles.contentWrapperTablet
     : null;
 
   const modalContentTabletStyle = isTablet ? styles.modalContentTablet : null;
-
-  const bottomSheetTabletStyle = isTablet ? styles.bottomSheetTablet : null;
-
-  const renderHeader = () => (
-    <LinearGradient colors={['#1565C0', '#42A5F5']} style={styles.headerCard}>
-      <View style={styles.headerTop}>
-        <View style={styles.flex1}>
-          <Text style={styles.greetingText}>Halo, {userInfo.nama}</Text>
-          <Text style={styles.subGreeting}>
-            {userInfo.cabang === 'KDC' ? 'Head Office' : userInfo.cabang}
-          </Text>
-        </View>
-
-        {showSidebar && (
-          <TouchableOpacity
-            onPress={openDrawer}
-            style={[styles.headerIconBg, styles.marginLeft10]}>
-            <Icon name="menu" size={24} color="#fff" />
-          </TouchableOpacity>
-        )}
-      </View>
-
-      <View style={styles.omsetContainer}>
-        <Text style={styles.omsetLabel}>Omset Hari Ini</Text>
-        {loadingStats ? (
-          <ActivityIndicator color="#fff" style={styles.alignSelfStart} />
-        ) : (
-          <CountUp
-            value={todayStats.sales}
-            formatter={formatRupiah}
-            style={styles.omsetValue}
-          />
-        )}
-      </View>
-
-      <View style={styles.headerStatsRow}>
-        <View style={styles.headerStatItem}>
-          <Icon name="package" size={14} color="#BBDEFB" />
-          <View style={styles.row}>
-            <CountUp value={todayStats.qty} style={styles.headerStatValue} />
-            <Text style={styles.headerStatValue}> Pcs</Text>
-          </View>
-        </View>
-        <View style={styles.verticalDivider} />
-
-        <View style={styles.headerStatItem}>
-          <Icon name="shopping-cart" size={14} color="#BBDEFB" />
-          <View style={styles.row}>
-            <CountUp value={todayStats.trx} style={styles.headerStatValue} />
-            <Text style={styles.headerStatValue}> Trx</Text>
-          </View>
-        </View>
-
-        <View style={styles.verticalDivider} />
-
-        {/* --- [BARU] KOLOM JUMLAH KUNJUNGAN CUSTOMER --- */}
-        <TouchableOpacity
-          style={styles.headerStatItem}
-          onPress={handleOpenVisitorStats}
-          activeOpacity={0.7}>
-          <Icon name="users" size={14} color="#BBDEFB" />
-          <View style={styles.row}>
-            {loadingStats ? (
-              <ActivityIndicator size="small" color="#fff" />
-            ) : (
-              <CountUp
-                value={todayStats.visits || 0}
-                style={styles.headerStatValue}
-              />
-            )}
-            <Text style={styles.headerStatValue}> Visitor</Text>
-          </View>
-        </TouchableOpacity>
-      </View>
-    </LinearGradient>
-  );
-
-  const renderPiutangSection = () => {
-    if (userInfo.cabang !== 'KDC') {
-      return null;
-    }
-    const isFiltered = dashboardBranchFilter !== 'ALL';
-    return (
-      <View style={styles.sectionContainer}>
-        <TouchableOpacity
-          activeOpacity={0.8}
-          onPress={() => {
-            if (isFiltered) {
-              // KONDISI 1: Jika sudah difilter cabang tertentu -> Buka Detail Invoice
-              handleOpenDetail({
-                cabang_kode: dashboardBranchFilter,
-                cabang_nama: `Cabang ${dashboardBranchFilter}`,
-              });
-            } else {
-              // KONDISI 2: Jika 'ALL' -> Buka List Cabang dulu
-              setBranchModalVisible(true);
-            }
-          }}>
-          <View style={styles.card}>
-            <View style={styles.cardHeader}>
-              <View style={[styles.iconBox, styles.bgOrange50]}>
-                <Icon name="clock" size={20} color="#F57C00" />
-              </View>
-              <View style={styles.flex1}>
-                <Text style={styles.cardTitle}>Total Piutang Berjalan</Text>
-                <Text style={styles.cardSubtitle}>
-                  {isFiltered
-                    ? 'Klik untuk melihat detail invoice'
-                    : 'Klik untuk melihat rincian per cabang'}
-                </Text>
-              </View>
-              <Icon name="chevron-right" size={20} color="#CCC" />
-            </View>
-            <Text style={[styles.bigValue, styles.bigValueOrange]}>
-              {loadingPiutang ? (
-                <ActivityIndicator size="small" color="#E65100" />
-              ) : (
-                <CountUp
-                  value={piutang}
-                  formatter={formatRupiah}
-                  style={[styles.bigValue, styles.bigValueOrange]}
-                />
-              )}
-            </Text>
-          </View>
-        </TouchableOpacity>
-      </View>
-    );
-  };
-
-  const renderChartAndTarget = () => {
-    const percentage =
-      targetSummary.target > 0
-        ? (targetSummary.nominal / targetSummary.target) * 100
-        : 0;
-    const isOverTarget = percentage >= 100;
-    const progressColor =
-      percentage >= 100 ? '#4CAF50' : percentage >= 75 ? '#2196F3' : '#F44336';
-    return (
-      <View style={styles.sectionContainer}>
-        <Text style={styles.sectionTitle}>
-          Tren & Target (
-          {dashboardBranchFilter === 'ALL' ? 'Semua' : dashboardBranchFilter})
-        </Text>
-        <View style={[styles.card, styles.chartCard]}>
-          {loadingChart ? (
-            <ActivityIndicator
-              size="large"
-              color="#1976D2"
-              style={styles.loadingChart}
-            />
-          ) : (
-            <LineChart
-              key={dashboardBranchFilter}
-              data={{
-                labels: salesChart.labels,
-                datasets: [{data: salesChart.data}],
-              }}
-              width={chartWidth}
-              height={200}
-              yAxisLabel=""
-              yAxisSuffix=""
-              yAxisInterval={1}
-              chartConfig={{
-                backgroundColor: '#fff',
-                backgroundGradientFrom: '#fff',
-                backgroundGradientTo: '#fff',
-                decimalPlaces: 0,
-                color: (opacity = 1) => `rgba(25, 118, 210, ${opacity})`,
-                labelColor: (opacity = 1) => `rgba(0,0,0,${opacity})`,
-                propsForDots: {r: '4', strokeWidth: '2', stroke: '#1976D2'},
-              }}
-              bezier
-              style={styles.chartStyle}
-              formatYLabel={val => {
-                const value = parseInt(val, 10);
-
-                return value >= 1000000
-                  ? `${(value / 1000000).toFixed(1)}jt`
-                  : String(value);
-              }}
-            />
-          )}
-        </View>
-        <View style={[styles.card, styles.marginTop16]}>
-          <View style={styles.cardHeader}>
-            <View style={[styles.iconBox, styles.targetIconBg]}>
-              <Icon name="target" size={20} color="#1976D2" />
-            </View>
-            <Text style={styles.cardTitle}>Pencapaian Bulan Ini</Text>
-          </View>
-          {loadingTarget ? (
-            <ActivityIndicator size="small" color="#1976D2" />
-          ) : (
-            <>
-              <View style={styles.targetSummaryRow}>
-                <View>
-                  <Text style={styles.labelSmall}>Realisasi</Text>
-                  {/* ANIMASI REALISASI */}
-                  <CountUp
-                    value={targetSummary.nominal}
-                    formatter={formatRupiah}
-                    style={[styles.targetValue, {color: progressColor}]}
-                  />
-                </View>
-                <View style={styles.alignEnd}>
-                  <Text style={styles.labelSmall}>Target</Text>
-                  <Text style={styles.targetText}>
-                    {formatRupiah(targetSummary.target)}
-                  </Text>
-                </View>
-              </View>
-              <AnimatedBar
-                percentage={percentage}
-                color={progressColor}
-                height={10}
-              />
-
-              <Text style={[styles.progressText, {color: progressColor}]}>
-                {/* ANIMASI PERSENTASE (Opsional, atau text biasa gapapa) */}
-                {percentage.toFixed(1)}% {isOverTarget && '🎉'}
-              </Text>
-            </>
-          )}
-        </View>
-      </View>
-    );
-  };
-
-  const renderBranchRanking = () => {
-    if (userInfo.cabang !== 'KDC') {
-      return null;
-    }
-    return (
-      <View style={styles.sectionContainer}>
-        <Text style={styles.sectionTitle}>Performa Cabang</Text>
-        <View style={[styles.card, styles.rankingCard]}>
-          {loadingBranch ? (
-            <ActivityIndicator size="small" color="#1976D2" />
-          ) : branchPerformance.length === 0 ? (
-            <Text style={styles.emptyCenterText}>Belum ada data</Text>
-          ) : (
-            branchPerformance.map((branch, index) => (
-              <View key={branch.kode_cabang} style={styles.rankingItem}>
-                <View style={styles.rankingLeft}>
-                  <View
-                    style={[
-                      styles.rankBadge,
-                      index < 3
-                        ? {
-                            backgroundColor: ['#FFD700', '#C0C0C0', '#CD7F32'][
-                              index
-                            ],
-                          }
-                        : styles.bgGray100,
-                    ]}>
-                    <Text style={styles.textGray}>{index + 1}</Text>
-                  </View>
-                  <View>
-                    <Text style={styles.branchName}>{branch.nama_cabang}</Text>
-                    <Text style={styles.branchAch}>
-                      Ach: {(branch.ach || 0).toFixed(1)}%
-                    </Text>
-                  </View>
-                </View>
-
-                {/* CONTAINER KANAN */}
-                <View style={styles.rankingRight}>
-                  <View style={styles.rankingValueRow}>
-                    <Text style={styles.rankingLabelMini}>Real: </Text>
-                    <CountUp
-                      value={branch.nominal}
-                      formatter={formatRupiah}
-                      style={styles.branchNominal}
-                    />
-                  </View>
-
-                  <View style={styles.rankingValueRow}>
-                    <Text style={styles.rankingLabelMini}>Tar: </Text>
-                    <Text style={styles.branchTargetMini}>
-                      {formatRupiah(branch.target)}
-                    </Text>
-                  </View>
-
-                  <AnimatedBar
-                    percentage={branch.ach || 0}
-                    color={(branch.ach || 0) >= 100 ? '#4CAF50' : '#1976D2'}
-                    height={4}
-                    style={styles.fullWidthMarginTop4}
-                  />
-                </View>
-              </View>
-            ))
-          )}
-        </View>
-      </View>
-    );
-  };
-
-  const renderTopProducts = () => {
-    const maxQty = topProducts.length > 0 ? topProducts[0].TOTAL : 1;
-    const isFiltered = dashboardBranchFilter !== 'ALL';
-    return (
-      <View style={styles.sectionContainer}>
-        <Text style={styles.sectionTitle}>🔥 Produk Terlaris (Bulan Ini)</Text>
-        <View style={styles.card}>
-          {loadingTopProducts ? (
-            <ActivityIndicator size="small" color="#1976D2" />
-          ) : topProducts.length === 0 ? (
-            <Text style={styles.emptyTextPadding}>
-              Belum ada penjualan bulan ini.
-            </Text>
-          ) : (
-            topProducts.map((item, index) => {
-              const barWidth = (item.TOTAL / maxQty) * 100;
-              return (
-                <TouchableOpacity
-                  key={`${item.KODE}-${index}`}
-                  style={styles.topProductItem}
-                  activeOpacity={0.7}
-                  disabled={isFiltered}
-                  onPress={() => handleCheckSalesDetail(item)}>
-                  <View
-                    style={[
-                      styles.rankBadgeMini,
-                      index === 0
-                        ? styles.bgGold
-                        : index === 1
-                        ? styles.bgSilver
-                        : index === 2
-                        ? styles.bgBronze
-                        : styles.bgGray100,
-                    ]}>
-                    <Text
-                      style={[
-                        styles.rankTextMini,
-                        index > 2 && styles.textGray888,
-                      ]}>
-                      {index + 1}
-                    </Text>
-                  </View>
-                  <View style={styles.flex1Horizontal12}>
-                    <Text style={styles.productName} numberOfLines={1}>
-                      {item.NAMA}
-                    </Text>
-                    <Text style={styles.productSize}>
-                      Ukuran: {item.UKURAN} • Kode: {item.KODE}
-                    </Text>
-                    <View style={styles.barTrack}>
-                      <View style={[styles.barFill, {width: `${barWidth}%`}]} />
-                    </View>
-                  </View>
-                  <View style={styles.alignEnd}>
-                    <Text style={styles.totalQty}>{item.TOTAL} Pcs</Text>
-
-                    {/* 3. Tampilkan Badge 'Info' HANYA jika filter = ALL */}
-                    {!isFiltered && (
-                      <View style={[styles.checkStockBadge, styles.bgSuccess]}>
-                        <Icon name="bar-chart-2" size={10} color="#fff" />
-                        <Text style={styles.checkStockText}>Info</Text>
-                      </View>
-                    )}
-                  </View>
-                </TouchableOpacity>
-              );
-            })
-          )}
-        </View>
-      </View>
-    );
-  };
-
-  // Helper render baris progress (FIXED KEY WARNING)
-  const renderTrendBar = (items, colorBase) => {
-    if (!items || items.length === 0) {
-      return <Text style={styles.textGray999Small}>Tidak ada data.</Text>;
-    }
-
-    const topTotal = items.reduce(
-      (sum, item) => sum + Number(item.total_qty),
-      0,
-    );
-
-    // FIX: Filter dulu baru Map, agar index key urut dan tidak ada null
-    return items
-      .filter(item => {
-        const qty = Number(item.total_qty);
-        const percent = topTotal > 0 ? (qty / topTotal) * 100 : 0;
-        return percent >= 1; // Hanya tampilkan yg >= 1%
-      })
-      .map((item, index) => {
-        const qty = Number(item.total_qty);
-        const percent = topTotal > 0 ? (qty / topTotal) * 100 : 0;
-
-        const isTop1 = index === 0;
-        const barColor = isTop1 ? colorBase : '#BDBDBD';
-        const textColor = isTop1 ? '#333' : '#666';
-
-        // Gunakan kombinasi nama + index untuk key yang unik
-        return (
-          <View key={`${item.kategori}-${index}`} style={styles.marginBottom12}>
-            {/* ... (Isi View sama seperti sebelumnya) ... */}
-            <View style={styles.rowSpaceBetweenMb4}>
-              <View style={styles.rowCenterFlex1}>
-                <View
-                  style={[
-                    styles.trendRankCircle,
-                    {
-                      backgroundColor: isTop1 ? colorBase : '#eee',
-                    },
-                  ]}>
-                  <Text
-                    style={[
-                      styles.trendRankNumber,
-                      {
-                        color: isTop1 ? '#fff' : '#666',
-                      },
-                    ]}>
-                    {index + 1}
-                  </Text>
-                </View>
-                <Text
-                  style={[
-                    styles.trendLabel,
-                    {fontWeight: isTop1 ? 'bold' : '600', color: textColor},
-                  ]}
-                  numberOfLines={1}>
-                  {item.kategori || 'LAINNYA'}
-                </Text>
-              </View>
-              <Text
-                style={[
-                  styles.trendValue,
-                  {
-                    fontWeight: isTop1 ? 'bold' : '500',
-                    color: textColor,
-                  },
-                ]}>
-                {Math.round(percent)}%{' '}
-                <Text style={styles.fontNormal10}>({qty})</Text>
-              </Text>
-            </View>
-            <AnimatedBar
-              percentage={percent}
-              color={barColor}
-              height={6}
-              style={styles.fullWidth}
-            />
-          </View>
-        );
-      });
-  };
-
-  const renderProductTrends = () => {
-    return (
-      <View style={styles.sectionContainer}>
-        <Text style={styles.sectionTitle}>📊 Analisa Atribut</Text>
-
-        <View style={styles.trendCardsRow}>
-          {/* KARTU KIRI: JENIS KAIN */}
-          <View style={[styles.card, styles.trendCard]}>
-            <View style={[styles.iconBox, styles.trendIconKain]}>
-              <Icon name="layers" size={16} color="#00695C" />
-            </View>
-            <Text style={styles.trendCardTitle}>Jenis Kain</Text>
-            {loadingTrends ? (
-              <ActivityIndicator color="#00695C" />
-            ) : (
-              renderTrendBar(trends.kain, '#26A69A')
-            )}
-          </View>
-
-          {/* KARTU KANAN: JENIS LENGAN */}
-          <View style={[styles.card, styles.trendCard]}>
-            <View style={[styles.iconBox, styles.trendIconLengan]}>
-              <Icon name="scissors" size={16} color="#EF6C00" />
-            </View>
-            <Text style={styles.trendCardTitle}>Tipe Lengan</Text>
-            {loadingTrends ? (
-              <ActivityIndicator color="#EF6C00" />
-            ) : (
-              renderTrendBar(trends.lengan, '#FF9800')
-            )}
-          </View>
-        </View>
-      </View>
-    );
-  };
 
   const renderItem = useCallback(
     ({item}) => (
@@ -1912,89 +1366,506 @@ const ManagementDashboardScreen = ({navigation}) => {
     [expandedBranch, processingAuth, toggleBranch, handleProcessAuth],
   );
 
-  const renderNegativeStock = () => {
-    // Safety check: Jika loading masih false tapi data null, anggap kosong
-    const data = negativeStockList || [];
+  const isKdc = userInfo.cabang === 'KDC';
+  const pace = getMonthPace();
+  const targetPct =
+    targetSummary.target > 0
+      ? (targetSummary.nominal / targetSummary.target) * 100
+      : 0;
 
-    return (
-      <View style={styles.sectionContainer}>
-        {/* Header Section */}
-        <View style={[styles.iconBox, styles.trendIconLengan]}>
-          <Icon
-            name="alert-triangle"
-            size={18}
-            color="#D32F2F"
-            style={styles.marginRight8}
-          />
-          <Text style={styles.sectionTitleWithoutMargin}>
-            Stok Minus (Perhatian)
+  const handlePiutangPress = () => {
+    if (dashboardBranchFilter !== 'ALL') {
+      handleOpenDetail({
+        cabang_kode: dashboardBranchFilter,
+        cabang_nama: `Cabang ${dashboardBranchFilter}`,
+      });
+    } else {
+      setBranchModalVisible(true);
+    }
+  };
+
+  const renderHero = () => (
+    <View style={styles.mdHero}>
+      <View style={styles.mdHeroTop}>
+        <View style={styles.flex1}>
+          <Text style={styles.mdHeroName} numberOfLines={1}>
+            {userInfo.nama}
+          </Text>
+          <Text style={styles.mdHeroRole}>
+            {isKdc ? 'Head Office' : userInfo.cabang}
           </Text>
         </View>
+        {showSidebar && (
+          <TouchableOpacity onPress={openDrawer} style={styles.mdMenuBtn}>
+            <Icon name="menu" size={20} color="#fff" />
+          </TouchableOpacity>
+        )}
+      </View>
 
-        <View style={[styles.card, styles.noPadding]}>
-          {loadingNegativeStock ? (
+      {isKdc && (
+        <TouchableOpacity
+          style={styles.mdFilterPill}
+          onPress={() => setBranchSelectorVisible(true)}
+          activeOpacity={0.7}>
+          <Icon name="map-pin" size={13} color="#fff" />
+          <Text style={styles.mdFilterText}>
+            {dashboardBranchFilter === 'ALL'
+              ? 'Semua cabang'
+              : dashboardBranchFilter}
+          </Text>
+          <Icon name="chevron-down" size={14} color="#fff" />
+        </TouchableOpacity>
+      )}
+
+      <Text style={styles.mdHeroLabel}>Omset hari ini</Text>
+      {loadingStats ? (
+        <ActivityIndicator color="#fff" style={styles.mdHeroSpinner} />
+      ) : (
+        <CountUp
+          value={todayStats.sales}
+          formatter={formatRupiah}
+          style={styles.mdHeroValue}
+        />
+      )}
+
+      <View style={styles.mdStatsRow}>
+        <View style={styles.mdStat}>
+          <CountUp value={todayStats.qty} style={styles.mdStatValue} />
+          <Text style={styles.mdStatLabel}>Pcs terjual</Text>
+        </View>
+        <View style={styles.mdStatDivider} />
+        <View style={styles.mdStat}>
+          <CountUp value={todayStats.trx} style={styles.mdStatValue} />
+          <Text style={styles.mdStatLabel}>Transaksi</Text>
+        </View>
+        <View style={styles.mdStatDivider} />
+        <TouchableOpacity
+          style={styles.mdStat}
+          onPress={handleOpenVisitorStats}
+          activeOpacity={0.7}>
+          <CountUp value={todayStats.visits || 0} style={styles.mdStatValue} />
+          <View style={styles.mdStatLabelRow}>
+            <Text style={styles.mdStatLabel}>Visitor</Text>
+            <Icon name="chevron-right" size={12} color={C.onNavyMuted} />
+          </View>
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.mdWeekWrap}>
+        <View style={styles.mdWeekHead}>
+          <Text style={styles.mdWeekTitle}>7 hari terakhir</Text>
+          <Text style={styles.mdWeekTitle}>
+            Tertinggi {formatCompact(Math.max(...salesChart.data, 0))}
+          </Text>
+        </View>
+        {loadingChart ? (
+          <View style={styles.mdWeekLoading}>
+            <ActivityIndicator size="small" color={C.onNavyMuted} />
+          </View>
+        ) : (
+          <WeekBars labels={salesChart.labels} data={salesChart.data} />
+        )}
+      </View>
+    </View>
+  );
+
+  const renderAttention = () => {
+    const minusCount = (negativeStockList || []).length;
+    const authCount = authList.length;
+    const rows = [];
+
+    if (canAuthorize) {
+      rows.push({
+        key: 'auth',
+        icon: 'check-circle',
+        tone: authCount > 0 ? C.toneWarn : C.toneGood,
+        title: 'Menunggu otorisasi',
+        value: authCount > 0 ? `${authCount} permintaan` : 'Tidak ada',
+        loading: loadingAuth && authCount === 0,
+        onPress: () => {
+          setOtorisasiVisible(true);
+          fetchPendingAuth();
+        },
+      });
+    }
+    if (isKdc) {
+      rows.push({
+        key: 'piutang',
+        icon: 'clock',
+        tone: C.toneWarn,
+        title: 'Piutang berjalan',
+        value: formatRupiah(piutang),
+        loading: loadingPiutang,
+        onPress: handlePiutangPress,
+      });
+    }
+    rows.push({
+      key: 'minus',
+      icon: 'alert-triangle',
+      tone: minusCount > 0 ? C.toneBad : C.toneGood,
+      title: 'Stok minus',
+      value: minusCount > 0 ? `${minusCount} item` : 'Aman',
+      loading: loadingNegativeStock,
+    });
+
+    return (
+      <View style={styles.mdSection}>
+        <View style={styles.mdSectionHead}>
+          <Text style={styles.mdSectionTitle}>Perlu perhatian</Text>
+        </View>
+        <View style={styles.mdPanel}>
+          {rows.map((r, i) => (
+            <AttentionRow key={r.key} {...r} divider={i > 0} />
+          ))}
+        </View>
+      </View>
+    );
+  };
+
+  const renderTarget = () => {
+    const gap = targetPct - pace;
+    const tone =
+      targetPct >= 100 ? C.toneGood : gap >= 0 ? C.toneBlue : C.toneWarn;
+    let status = 'Target tercapai';
+    if (targetPct < 100) {
+      status =
+        gap >= 0
+          ? `Di depan patokan ${pctText(gap)} poin`
+          : `Tertinggal ${pctText(Math.abs(gap))} poin`;
+    }
+    const sisa = Math.max(targetSummary.target - targetSummary.nominal, 0);
+
+    return (
+      <View style={styles.mdSection}>
+        <View style={styles.mdSectionHead}>
+          <Text style={styles.mdSectionTitle}>Pencapaian bulan ini</Text>
+          <Text style={styles.mdSectionNote}>
+            Target {formatCompact(targetSummary.target)}
+          </Text>
+        </View>
+        <View style={[styles.mdPanel, styles.mdPanelPad]}>
+          {loadingTarget ? (
+            <ActivityIndicator size="small" color={C.blue} />
+          ) : (
+            <>
+              <View style={styles.mdTargetTop}>
+                <Text style={[styles.mdTargetPct, {color: tone.fg}]}>
+                  {pctText(targetPct)}%
+                </Text>
+                <View>
+                  <CountUp
+                    value={targetSummary.nominal}
+                    formatter={formatRupiah}
+                    style={styles.mdTargetNominal}
+                  />
+                  <Text style={styles.mdTargetSub}>
+                    Sisa {formatCompact(sisa)}
+                  </Text>
+                </View>
+              </View>
+              <View style={styles.mdTrackWrap}>
+                <PaceBar value={targetPct} pace={pace} color={tone.fg} />
+              </View>
+              <View style={styles.mdTargetFoot}>
+                <Text style={styles.mdTargetFootText}>
+                  Patokan hari ini {pctText(pace)}%
+                </Text>
+                <Text style={[styles.mdStatusText, {color: tone.fg}]}>
+                  {status}
+                </Text>
+              </View>
+            </>
+          )}
+        </View>
+      </View>
+    );
+  };
+
+  const renderBranchRanking = () => {
+    if (!isKdc) {
+      return null;
+    }
+    return (
+      <View style={styles.mdSection}>
+        <View style={styles.mdSectionHead}>
+          <Text style={styles.mdSectionTitle}>Performa cabang</Text>
+          <Text style={styles.mdSectionNote}>
+            Garis hitam = patokan hari ini
+          </Text>
+        </View>
+        <View style={styles.mdPanel}>
+          {loadingBranch ? (
             <ActivityIndicator
               size="small"
-              color="#D32F2F"
+              color={C.blue}
               style={styles.margin20}
             />
-          ) : data.length === 0 ? (
-            <View style={styles.emptyState}>
-              <Icon name="check-circle" size={40} color="#4CAF50" />
-              <Text style={styles.emptyStateText}>
-                Aman! Tidak ada stok minus.
-              </Text>
+          ) : branchPerformance.length === 0 ? (
+            <View style={styles.mdEmptyRow}>
+              <Text style={styles.mdEmptyText}>Belum ada data cabang.</Text>
             </View>
           ) : (
-            /* Gunakan Fragment atau map langsung */
-            data.map((item, index) => {
-              // Tampilkan badge cabang jika filter = ALL
-              const showBranchBadge = dashboardBranchFilter === 'ALL';
-
+            branchPerformance.map((b, i) => {
+              const ach = Number(b.ach) || 0;
+              const tone =
+                ach >= 100 ? C.toneGood : ach >= pace ? C.toneBlue : C.toneWarn;
               return (
                 <View
-                  key={`${item.kode}-${item.ukuran}-${index}`}
-                  style={styles.negativeItem}>
-                  {/* Kiri: Info Barang */}
-                  <View style={styles.flex1Mr10}>
-                    <Text style={styles.productName} numberOfLines={2}>
-                      {item.nama}
-                    </Text>
-
-                    <View style={styles.rowCenterMt4}>
-                      <Text style={styles.productSize}>
-                        {item.ukuran} • {item.kode}
+                  key={b.kode_cabang}
+                  style={[styles.mdBranchRow, i > 0 && styles.mdRowDivider]}>
+                  <View style={styles.mdBranchTop}>
+                    <Text style={styles.mdBranchRank}>{i + 1}</Text>
+                    <View style={styles.flex1}>
+                      <Text style={styles.mdBranchName} numberOfLines={1}>
+                        {b.nama_cabang}
                       </Text>
-
-                      {/* Render Conditional yang Aman */}
-                      {showBranchBadge ? (
-                        <View style={styles.branchBadge}>
-                          <Text style={styles.branchBadgeText}>
-                            {item.cabang_nama || item.cabang_kode}
-                          </Text>
-                        </View>
-                      ) : null}
+                      <Text style={styles.mdBranchMeta}>
+                        {formatCompact(b.nominal)} dari{' '}
+                        {formatCompact(b.target)}
+                      </Text>
                     </View>
+                    <Text style={[styles.mdBranchPct, {color: tone.fg}]}>
+                      {pctText(ach)}%
+                    </Text>
                   </View>
-
-                  {/* Kanan: Stok Minus (Merah) */}
-                  <View style={styles.negativeBadge}>
-                    <Text style={styles.negativeText}>{item.stok}</Text>
+                  <View style={styles.mdBranchBar}>
+                    <PaceBar
+                      value={ach}
+                      pace={pace}
+                      color={tone.fg}
+                      height={6}
+                    />
                   </View>
                 </View>
               );
             })
           )}
+        </View>
+      </View>
+    );
+  };
 
-          {/* Footer Card - Gunakan pengecekan length > 0 */}
-          {data.length > 0 && (
-            <View style={styles.cardFooter}>
-              <Text style={styles.footerNote}>
-                Segera lakukan penyesuaian stok (SO)
+  const renderTopProducts = () => {
+    const maxQty =
+      topProducts.length > 0 ? Number(topProducts[0].TOTAL) || 1 : 1;
+    const isFiltered = dashboardBranchFilter !== 'ALL';
+    return (
+      <View style={styles.mdSection}>
+        <View style={styles.mdSectionHead}>
+          <Text style={styles.mdSectionTitle}>Produk terlaris</Text>
+          <Text style={styles.mdSectionNote}>
+            {isFiltered ? 'Bulan ini' : 'Bulan ini, ketuk untuk per cabang'}
+          </Text>
+        </View>
+        <View style={styles.mdPanel}>
+          {loadingTopProducts ? (
+            <ActivityIndicator
+              size="small"
+              color={C.blue}
+              style={styles.margin20}
+            />
+          ) : topProducts.length === 0 ? (
+            <View style={styles.mdEmptyRow}>
+              <Text style={styles.mdEmptyText}>
+                Belum ada penjualan bulan ini.
               </Text>
             </View>
+          ) : (
+            topProducts.map((item, i) => (
+              <TouchableOpacity
+                key={`${item.KODE}-${item.UKURAN}-${i}`}
+                style={[styles.mdProdRow, i > 0 && styles.mdRowDivider]}
+                activeOpacity={0.6}
+                disabled={isFiltered}
+                onPress={() => handleCheckSalesDetail(item)}>
+                <Text style={styles.mdBranchRank}>{i + 1}</Text>
+                <View style={styles.mdProdBody}>
+                  <Text style={styles.mdBranchName} numberOfLines={1}>
+                    {item.NAMA}
+                  </Text>
+                  <Text style={styles.mdBranchMeta}>
+                    Ukuran {item.UKURAN}, kode {item.KODE}
+                  </Text>
+                  <View style={styles.mdProdBar}>
+                    <PaceBar
+                      value={((Number(item.TOTAL) || 0) / maxQty) * 100}
+                      color={i === 0 ? C.blue : '#9DB7E8'}
+                      height={4}
+                    />
+                  </View>
+                </View>
+                <View>
+                  <Text style={styles.mdProdQty}>{item.TOTAL}</Text>
+                  <Text style={styles.mdProdUnit}>pcs</Text>
+                </View>
+                {!isFiltered && (
+                  <Icon
+                    name="chevron-right"
+                    size={18}
+                    color={C.muted}
+                    style={styles.marginLeft4}
+                  />
+                )}
+              </TouchableOpacity>
+            ))
           )}
         </View>
+      </View>
+    );
+  };
+
+  const renderAttributes = () => {
+    const items = trends[attrTab] || [];
+    const total = items.reduce((s, it) => s + Number(it.total_qty || 0), 0);
+    const rows = items
+      .map(it => {
+        const qty = Number(it.total_qty || 0);
+        return {
+          label: it.kategori || 'Lainnya',
+          qty,
+          pct: total > 0 ? (qty / total) * 100 : 0,
+        };
+      })
+      .filter(r => r.pct >= 1);
+
+    return (
+      <View style={styles.mdSection}>
+        <View style={styles.mdSectionHead}>
+          <Text style={styles.mdSectionTitle}>Komposisi penjualan</Text>
+          <Text style={styles.mdSectionNote}>Berdasarkan qty</Text>
+        </View>
+        <View style={styles.mdPanel}>
+          <View style={styles.mdSeg}>
+            {[
+              {key: 'kain', label: 'Jenis kain'},
+              {key: 'lengan', label: 'Tipe lengan'},
+            ].map(t => (
+              <TouchableOpacity
+                key={t.key}
+                style={[
+                  styles.mdSegBtn,
+                  attrTab === t.key && styles.mdSegBtnOn,
+                ]}
+                onPress={() => setAttrTab(t.key)}
+                activeOpacity={0.8}>
+                <Text
+                  style={[
+                    styles.mdSegText,
+                    attrTab === t.key && styles.mdSegTextOn,
+                  ]}>
+                  {t.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          {loadingTrends ? (
+            <ActivityIndicator
+              size="small"
+              color={C.blue}
+              style={styles.margin20}
+            />
+          ) : rows.length === 0 ? (
+            <View style={styles.mdEmptyRow}>
+              <Text style={styles.mdEmptyText}>Belum ada data.</Text>
+            </View>
+          ) : (
+            rows.map((r, i) => (
+              <View key={`${r.label}-${i}`} style={styles.mdAttrRow}>
+                <View style={styles.mdAttrTop}>
+                  <Text
+                    style={[
+                      styles.mdBranchName,
+                      i > 0 && styles.mdAttrLabelRest,
+                    ]}
+                    numberOfLines={1}>
+                    {r.label}
+                  </Text>
+                  <Text style={styles.mdBranchMeta}>
+                    {r.qty} pcs {Math.round(r.pct)}%
+                  </Text>
+                </View>
+                <PaceBar
+                  value={r.pct}
+                  color={i === 0 ? C.blue : '#9DB7E8'}
+                  height={6}
+                />
+              </View>
+            ))
+          )}
+        </View>
+      </View>
+    );
+  };
+
+  const renderNegativeStock = () => {
+    const data = negativeStockList || [];
+    const shown = showAllMinus ? data : data.slice(0, 8);
+    const showBranch = dashboardBranchFilter === 'ALL';
+    return (
+      <View style={styles.mdSection}>
+        <View style={styles.mdSectionHead}>
+          <Text style={styles.mdSectionTitle}>Stok minus</Text>
+          {data.length > 0 && (
+            <Text style={[styles.mdSectionNote, {color: C.bad}]}>
+              {data.length} item
+            </Text>
+          )}
+        </View>
+        <View style={styles.mdPanel}>
+          {loadingNegativeStock ? (
+            <ActivityIndicator
+              size="small"
+              color={C.bad}
+              style={styles.margin20}
+            />
+          ) : data.length === 0 ? (
+            <View style={styles.mdEmptyRow}>
+              <Icon name="check" size={16} color={C.toneGood.fg} />
+              <Text style={styles.mdEmptyText}>Tidak ada stok minus.</Text>
+            </View>
+          ) : (
+            <>
+              {shown.map((item, i) => (
+                <View
+                  key={`${item.kode}-${item.ukuran}-${i}`}
+                  style={[styles.mdProdRow, i > 0 && styles.mdRowDivider]}>
+                  <View style={styles.flex1}>
+                    <Text style={styles.mdBranchName} numberOfLines={2}>
+                      {item.nama}
+                    </Text>
+                    <Text style={styles.mdBranchMeta}>
+                      Ukuran {item.ukuran}, kode {item.kode}
+                    </Text>
+                    {showBranch ? (
+                      <View style={styles.mdChip}>
+                        <Text style={styles.mdChipText}>
+                          {item.cabang_nama || item.cabang_kode}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </View>
+                  <Text style={styles.mdMinusQty}>{item.stok}</Text>
+                </View>
+              ))}
+              {data.length > 8 && (
+                <TouchableOpacity
+                  style={styles.mdMore}
+                  onPress={() => setShowAllMinus(v => !v)}>
+                  <Text style={styles.mdMoreText}>
+                    {showAllMinus
+                      ? 'Tampilkan lebih sedikit'
+                      : `Tampilkan ${data.length - 8} lainnya`}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </>
+          )}
+        </View>
+        {data.length > 0 && (
+          <Text style={styles.mdFootNote}>
+            Sesuaikan lewat stok opname agar stok sistem sama dengan fisik.
+          </Text>
+        )}
       </View>
     );
   };
@@ -2009,54 +1880,27 @@ const ManagementDashboardScreen = ({navigation}) => {
         barStyle="light-content"
       />
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        style={styles.mdScroll}
+        contentContainerStyle={styles.mdScrollContent}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor="#fff"
+            colors={[C.blue]}
+            progressBackgroundColor="#fff"
+          />
         }>
-        {renderHeader()}
+        {renderHero()}
         <View style={scrollContentWrapperStyle}>
-          <View style={styles.dashboardContent}>
-            {/* DROPDOWN FILTER (Hanya KDC) */}
-            {userInfo.cabang === 'KDC' && (
-              <View style={styles.filterContainer}>
-                <TouchableOpacity
-                  style={styles.branchDropdown}
-                  onPress={() => {
-                    // Tambahkan log untuk debug
-                    console.log('Tombol Filter Diklik');
-                    setBranchSelectorVisible(true);
-                  }}
-                  activeOpacity={0.8} // Tambahkan feedback visual
-                >
-                  <Icon
-                    name="map-pin"
-                    size={14}
-                    color="#1565C0"
-                    style={styles.marginRight6}
-                  />
-                  <Text style={styles.branchDropdownText}>
-                    {dashboardBranchFilter === 'ALL'
-                      ? 'Semua Cabang'
-                      : dashboardBranchFilter}
-                  </Text>
-                  <Icon
-                    name="chevron-down"
-                    size={16}
-                    color="#1565C0"
-                    style={styles.marginLeft4}
-                  />
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {renderPiutangSection()}
+          <View style={styles.mdBody}>
+            {renderAttention()}
+            {renderTarget()}
+            {dashboardBranchFilter === 'ALL' && renderBranchRanking()}
+            {renderTopProducts()}
+            {renderAttributes()}
+            {renderNegativeStock()}
           </View>
-          {renderChartAndTarget()}
-          {dashboardBranchFilter === 'ALL' && renderBranchRanking()}
-          {renderProductTrends()}
-          {renderTopProducts()}
-          {renderNegativeStock()}
-          <View style={styles.spacer20} />
         </View>
       </ScrollView>
 
@@ -2422,20 +2266,18 @@ const ManagementDashboardScreen = ({navigation}) => {
                       <View
                         style={[
                           styles.stockBadge,
-                          {
-                            backgroundColor:
-                              modalType === 'SALES' ? '#E8F5E9' : '#E3F2FD',
-                          },
+                          modalType === 'SALES'
+                            ? styles.stockBadgeSales
+                            : styles.stockBadgeStock,
                         ]}>
                         <Text
                           style={[
                             styles.stockBadgeText,
-                            {
-                              color:
-                                modalType === 'SALES' ? '#2E7D32' : '#1565C0',
-                            },
+                            modalType === 'SALES'
+                              ? styles.stockBadgeTextSales
+                              : styles.stockBadgeTextStock,
                           ]}>
-                          {stok.qty} {modalType === 'SALES' ? '' : ''}
+                          {stok.qty}
                         </Text>
                       </View>
                     </View>
@@ -2536,6 +2378,280 @@ const ManagementDashboardScreen = ({navigation}) => {
 
 const styles = StyleSheet.create({
   // --- STYLES DRAWER BARU ---
+  // --- MANAGEMENT DASHBOARD (md*) ---
+  mdScroll: {flex: 1, backgroundColor: C.paper},
+  mdScrollContent: {paddingBottom: 40},
+  mdBody: {paddingHorizontal: 16},
+
+  mdHero: {
+    backgroundColor: C.navy,
+    paddingTop: (StatusBar.currentHeight || 24) + 16,
+    paddingHorizontal: 20,
+    paddingBottom: 22,
+  },
+  mdHeroTop: {flexDirection: 'row', alignItems: 'center'},
+  mdHeroName: {color: '#fff', fontSize: 17, fontWeight: '600'},
+  mdHeroRole: {color: C.onNavyMuted, fontSize: 13, marginTop: 2},
+  mdMenuBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255,255,255,0.1)',
+  },
+  mdFilterPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    marginTop: 16,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.25)',
+  },
+  mdFilterText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '600',
+    marginHorizontal: 6,
+  },
+  mdHeroLabel: {color: C.onNavyMuted, fontSize: 13, marginTop: 22},
+  mdHeroValue: {
+    color: '#fff',
+    fontSize: 36,
+    fontWeight: '700',
+    letterSpacing: -0.8,
+    marginTop: 4,
+    fontVariant: ['tabular-nums'],
+  },
+  mdHeroSpinner: {alignSelf: 'flex-start', height: 44, marginTop: 4},
+  mdStatsRow: {
+    flexDirection: 'row',
+    marginTop: 20,
+    paddingTop: 16,
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.14)',
+  },
+  mdStat: {flex: 1},
+  mdStatDivider: {
+    width: 1,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    marginHorizontal: 14,
+  },
+  mdStatValue: {
+    color: '#fff',
+    fontSize: 20,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  mdStatLabelRow: {flexDirection: 'row', alignItems: 'center', marginTop: 2},
+  mdStatLabel: {color: C.onNavyMuted, fontSize: 12, marginTop: 2},
+
+  mdWeekWrap: {marginTop: 24},
+  mdWeekHead: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+  },
+  mdWeekTitle: {color: C.onNavyMuted, fontSize: 12},
+  mdWeekRow: {flexDirection: 'row'},
+  mdWeekCol: {flex: 1, marginHorizontal: 3},
+  mdWeekBarArea: {height: 56, justifyContent: 'flex-end'},
+  mdWeekBar: {
+    width: '100%',
+    borderTopLeftRadius: 4,
+    borderTopRightRadius: 4,
+    backgroundColor: 'rgba(255,255,255,0.28)',
+  },
+  mdWeekBarToday: {backgroundColor: '#fff'},
+  mdWeekLabel: {
+    fontSize: 10,
+    color: C.onNavyMuted,
+    textAlign: 'center',
+    marginTop: 6,
+    fontVariant: ['tabular-nums'],
+  },
+  mdWeekLabelToday: {color: '#fff', fontWeight: '700'},
+  mdWeekLoading: {height: 78, justifyContent: 'center'},
+
+  mdSection: {marginTop: 24},
+  mdSectionHead: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+    paddingHorizontal: 2,
+  },
+  mdSectionTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: C.ink,
+    letterSpacing: -0.2,
+  },
+  mdSectionNote: {fontSize: 12, color: C.muted},
+  mdPanel: {
+    backgroundColor: '#fff',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: C.line,
+    overflow: 'hidden',
+  },
+  mdPanelPad: {padding: 16},
+
+  mdRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+  },
+  mdRowDivider: {borderTopWidth: 1, borderTopColor: C.line},
+  mdRowIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  mdRowBody: {flex: 1},
+  mdRowTitle: {fontSize: 14, fontWeight: '600', color: C.ink},
+  mdRowValue: {fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums']},
+
+  mdTargetTop: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+  },
+  mdTargetPct: {
+    fontSize: 34,
+    fontWeight: '700',
+    letterSpacing: -0.8,
+    fontVariant: ['tabular-nums'],
+  },
+  mdTargetNominal: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: C.ink,
+    textAlign: 'right',
+    fontVariant: ['tabular-nums'],
+  },
+  mdTargetSub: {fontSize: 12, color: C.muted, textAlign: 'right', marginTop: 2},
+  mdTrackWrap: {marginTop: 16, marginBottom: 14, paddingVertical: 4},
+  mdTrack: {backgroundColor: C.track, width: '100%'},
+  mdFill: {height: '100%'},
+  mdPaceTick: {
+    position: 'absolute',
+    top: -4,
+    bottom: -4,
+    width: 2,
+    marginLeft: -1,
+    borderRadius: 1,
+    backgroundColor: C.ink,
+  },
+  mdTargetFoot: {flexDirection: 'row', justifyContent: 'space-between'},
+  mdTargetFootText: {fontSize: 12, color: C.muted},
+  mdStatusText: {fontSize: 12, fontWeight: '600'},
+
+  mdBranchRow: {paddingVertical: 14, paddingHorizontal: 14},
+  mdBranchTop: {flexDirection: 'row', alignItems: 'center'},
+  mdBranchRank: {
+    width: 22,
+    fontSize: 13,
+    color: C.muted,
+    fontVariant: ['tabular-nums'],
+  },
+  mdBranchName: {fontSize: 14, fontWeight: '600', color: C.ink},
+  mdBranchMeta: {
+    fontSize: 12,
+    color: C.muted,
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
+  },
+  mdBranchPct: {fontSize: 16, fontWeight: '700', fontVariant: ['tabular-nums']},
+  mdBranchBar: {marginTop: 14, marginLeft: 22, paddingVertical: 4},
+
+  mdProdRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+  },
+  mdProdBody: {flex: 1, marginHorizontal: 10},
+  mdProdBar: {marginTop: 8},
+  mdProdQty: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: C.ink,
+    textAlign: 'right',
+    fontVariant: ['tabular-nums'],
+  },
+  mdProdUnit: {fontSize: 11, color: C.muted, textAlign: 'right'},
+
+  mdSeg: {
+    flexDirection: 'row',
+    backgroundColor: C.tint,
+    borderRadius: 10,
+    padding: 3,
+    margin: 14,
+    marginBottom: 6,
+  },
+  mdSegBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  mdSegBtnOn: {backgroundColor: '#fff'},
+  mdSegText: {fontSize: 13, fontWeight: '600', color: C.muted},
+  mdSegTextOn: {color: C.blue},
+  mdAttrRow: {paddingHorizontal: 14, paddingVertical: 10},
+  mdAttrTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  mdAttrLabelRest: {fontWeight: '500'},
+
+  mdMinusQty: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: C.bad,
+    marginLeft: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  mdChip: {
+    alignSelf: 'flex-start',
+    backgroundColor: C.tint,
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    marginTop: 6,
+  },
+  mdChipText: {fontSize: 11, color: C.blue, fontWeight: '600'},
+  mdMore: {
+    paddingVertical: 12,
+    alignItems: 'center',
+    borderTopWidth: 1,
+    borderTopColor: C.line,
+  },
+  mdMoreText: {fontSize: 13, fontWeight: '600', color: C.blue},
+  mdEmptyRow: {flexDirection: 'row', alignItems: 'center', padding: 14},
+  mdEmptyText: {fontSize: 14, color: C.muted, marginLeft: 8},
+  mdFootNote: {
+    fontSize: 12,
+    color: C.muted,
+    marginTop: 8,
+    paddingHorizontal: 2,
+  },
+
+  stockBadgeSales: {backgroundColor: '#E8F5E9'},
+  stockBadgeStock: {backgroundColor: '#E3F2FD'},
+  stockBadgeTextSales: {color: '#2E7D32'},
+  stockBadgeTextStock: {color: '#1565C0'},
+
   backdrop: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: '#000',

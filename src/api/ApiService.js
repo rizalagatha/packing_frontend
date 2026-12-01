@@ -1,9 +1,9 @@
 import axios from 'axios';
 
-// PENTING: Sesuaikan dengan alamat IP Anda!
-const API_URL = 'http://103.94.238.252:3000/api'; // Port Mobile (3000)
+export const SERVER_URL = 'https://lbl.manksi.com';
+const API_URL = `${SERVER_URL}/api`; // Mobile (port 3000 di server)
 // const API_URL = 'http://192.168.99.112:3004/api';
-const API_URL_WEB = 'http://103.94.238.252:8000/api'; // Port Web (8000)
+const API_URL_WEB = 'https://retail.kaosanofficial.com/api'; // Web (port 8000), lihat catatan di bawah
 
 // Instance standar untuk fitur Mobile (Packing, SJ, Bazar, dll)
 export const apiClient = axios.create({

@@ -33,6 +33,7 @@ import {
   enrollDeviceApi,
   requestChallengeApi,
   enrollDeviceNoBioApi,
+  SERVER_URL,
 } from '../api/ApiService';
 import {useResponsive} from '../hooks/useResponsive';
 
@@ -194,9 +195,7 @@ const LoginScreen = () => {
   useEffect(() => {
     const checkUpdate = async () => {
       try {
-        const response = await axios.get(
-          'http://103.94.238.252:3000/api/app/version',
-        );
+        const response = await axios.get(`${SERVER_URL}/api/app/version`);
         const serverData = response.data.data;
         const currentVersionCode = parseInt(DeviceInfo.getBuildNumber(), 10);
 
