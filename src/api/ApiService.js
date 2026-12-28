@@ -1,7 +1,8 @@
 import axios from 'axios';
 
-export const SERVER_URL = 'https://lbl.manksi.com';
-const API_URL = `${SERVER_URL}/api`; // Mobile (port 3000 di server)
+// Domain tunnel Cloudflare (nanti tinggal diarahkan ke server yang aktif)
+export const SERVER_URL = 'https://mobile.kaosanofficial.com';
+const API_URL = `${SERVER_URL}/api`;
 // const API_URL = 'http://192.168.99.112:3004/api';
 const API_URL_WEB = 'https://retail.kaosanofficial.com/api'; // Web (port 8000), lihat catatan di bawah
 
@@ -229,7 +230,11 @@ export const getSuratJalanHistoryApi = (params, token) => {
 // --- Terima SJ ---
 export const searchSjToReceiveApi = (params, token) => {
   return apiClient.get('/terima-sj/search-sj', {
-    params: {term: params.term},
+    params: {
+      term: params.term,
+      page: params.page,
+      itemsPerPage: params.itemsPerPage,
+    },
     headers: {Authorization: `Bearer ${token}`},
   });
 };
@@ -256,7 +261,11 @@ export const savePendingSjApi = (data, token) => {
 
 export const searchPendingSjApi = (params, token) => {
   return apiClient.get('/terima-sj/pending/search', {
-    params: {term: params.term},
+    params: {
+      term: params.term,
+      page: params.page,
+      itemsPerPage: params.itemsPerPage,
+    },
     headers: {Authorization: `Bearer ${token}`},
   });
 };

@@ -30,6 +30,7 @@ const SearchModal = ({
   const [hasMore, setHasMore] = useState(true);
   const isFetching = useRef(false);
   const hasMoreRef = useRef(true);
+  const seenKeys = useRef(new Set());
 
   // fetch data dari API
   const fetchData = useCallback(
@@ -48,20 +49,26 @@ const SearchModal = ({
         });
 
         const newItems = response?.data?.data?.items ?? [];
+        const keyOf = item => String(item?.[keyField]);
 
-        if (isNewSearch) {
-          setData(newItems);
-        } else {
-          setData(prevData => [...prevData, ...newItems]);
+        let fresh = newItems;
+        if (keyField) {
+          if (isNewSearch) {
+            seenKeys.current = new Set(newItems.map(keyOf));
+          } else {
+            fresh = newItems.filter(item => !seenKeys.current.has(keyOf(item)));
+            fresh.forEach(item => seenKeys.current.add(keyOf(item)));
+          }
         }
 
-        if (newItems.length < 20) {
-          setHasMore(false);
-          hasMoreRef.current = false; // ✅ update juga ref
-        } else {
-          setHasMore(true);
-          hasMoreRef.current = true;
-        }
+        setData(prevData => (isNewSearch ? newItems : [...prevData, ...fresh]));
+
+        // Berhenti jika halaman kurang dari 20, atau halaman berikutnya
+        // hanya berisi baris yang sudah ada (backend mengabaikan paging)
+        const reachedEnd =
+          newItems.length < 20 || (!isNewSearch && fresh.length === 0);
+        setHasMore(!reachedEnd);
+        hasMoreRef.current = !reachedEnd;
       } catch (error) {
         console.error(`Gagal mencari ${title}:`, error);
         setData([]);
@@ -70,7 +77,7 @@ const SearchModal = ({
         isFetching.current = false;
       }
     },
-    [apiSearchFunction, title], // ✅ sudah aman, no hasMore di sini
+    [apiSearchFunction, title, keyField],
   );
 
   // Reset state saat modal dibuka
